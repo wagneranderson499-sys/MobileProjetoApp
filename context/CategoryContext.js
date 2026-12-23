@@ -1,50 +1,38 @@
-import React, { createContext, useState, useContext, useEffect } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-
-// Categorias padrão para novos usuários
-const CATEGORIAS_PADRAO = [
-  { id: '1', nome: 'Alimentação', icone: 'fast-food-outline' },
-  { id: '2', nome: 'Moradia', icone: 'home-outline' },
-  { id: '3', nome: 'Transporte', icone: 'car-outline' },
-  { id: '4', nome: 'Lazer', icone: 'game-controller-outline' },
-  { id: '5', nome: 'Saúde', icone: 'medical-outline' },
-  { id: '6', nome: 'Educação', icone: 'book-outline' },
-  { id: '7', nome: 'Serviços', icone: 'construct-outline' },
-  { id: '8', nome: 'Outros', icone: 'ellipsis-horizontal-circle-outline' },
-];
+import React, { createContext, useState, useContext, useEffect, useRef } from 'react';
+import {
+  CATEGORIAS_PADRAO, aoMudarDados, contaAtual, guardarCategorias, lerCategorias, sincronizar,
+} from '../Services/sincronizacao';
 
 const CategoryContext = createContext();
 
 export function CategoryProvider({ children }) {
-  const [categorias, setCategorias] = useState([]);
+  const [categorias, setCategorias] = useState(CATEGORIAS_PADRAO);
+  const contaRef = useRef(null);
 
-  // Carrega do AsyncStorage ou define o padrão na primeira execução
+  // Carrega ao entrar na conta e sempre que chegam dados novos do servidor
   useEffect(() => {
     async function carregarCategorias() {
       try {
-        const salvas = await AsyncStorage.getItem('@categorias_app');
-        if (salvas !== null) {
-          const armazenadas = JSON.parse(salvas);
-          if (Array.isArray(armazenadas) && armazenadas.length > 0) {
-            setCategorias(armazenadas);
-          } else {
-            setCategorias(CATEGORIAS_PADRAO);
-            await AsyncStorage.setItem('@categorias_app', JSON.stringify(CATEGORIAS_PADRAO));
-          }
-        } else {
-          setCategorias(CATEGORIAS_PADRAO);
-          await AsyncStorage.setItem('@categorias_app', JSON.stringify(CATEGORIAS_PADRAO));
-        }
+        const { id } = await contaAtual();
+        contaRef.current = id;
+        if (!id) return;
+        const lista = await lerCategorias(id);
+        if (contaRef.current === id) setCategorias(lista);
       } catch (error) {
         console.error('Erro ao carregar categorias:', error);
       }
     }
     carregarCategorias();
+    return aoMudarDados((evento) => {
+      if (evento.dados || evento.conta) carregarCategorias();
+    });
   }, []);
 
   const salvarCategorias = async (novasCategorias) => {
+    if (!contaRef.current) return;
     try {
-      await AsyncStorage.setItem('@categorias_app', JSON.stringify(novasCategorias));
+      await guardarCategorias(contaRef.current, novasCategorias);
+      sincronizar();
     } catch (error) {
       console.error('Erro ao salvar categorias:', error);
     }
@@ -53,6 +41,7 @@ export function CategoryProvider({ children }) {
   // ADICIONAR
   const adicionarCategoria = (nome) => {
     if (!nome.trim()) return;
+    if (categorias.some((cat) => cat.nome.toLowerCase() === nome.trim().toLowerCase())) return;
 
     const nova = {
       id: Date.now().toString(),

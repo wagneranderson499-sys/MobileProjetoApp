@@ -37,6 +37,8 @@ export default function DashboardScreen() {
 
   const {
     transacoes,
+    saldoInicial,
+    situacao,
     loading: carregandoTransacoes,
     userId,
     carregarTransacoes,
@@ -45,7 +47,7 @@ export default function DashboardScreen() {
   } = useTransactions();
 
   const transacoesMes = transacoes.filter(item => chaveDaTransacao(item.data) === periodo);
-  const saldoAcumulado = transacoes.filter(item => { const mes = chaveDaTransacao(item.data); return mes && mes <= periodo; }).reduce((total,item) => total + (item.tipo === 'receita' ? 1 : -1) * Number(item.valor || 0),0);
+  const saldoAcumulado = transacoes.filter(item => { const mes = chaveDaTransacao(item.data); return mes && mes <= periodo; }).reduce((total,item) => total + (item.tipo === 'receita' ? 1 : -1) * Number(item.valor || 0),saldoInicial);
 
   const { categorias } = useCategorias();
 
@@ -269,11 +271,19 @@ export default function DashboardScreen() {
     );
   };
 
-  const transacoesRecentes = [
-    ...transacoesMes,
-  ]
-    .reverse()
-    .slice(0, 5);
+  // A lista já vem do mais recente para o mais antigo
+  const transacoesRecentes = transacoesMes.slice(0, 5);
+
+  const avisoSituacao = {
+    buscando: 'Buscando os lançamentos da sua conta...',
+    semConexao: 'Sem conexão. O que você mudar fica guardado no celular e é enviado depois.',
+    entrar: 'Sua sessão terminou. Toque aqui para entrar de novo e atualizar seus lançamentos.',
+  }[situacao];
+
+  const entrarDeNovo = async () => {
+    await AsyncStorage.removeItem('@usuario_logado');
+    router.replace('/LoginScreen');
+  };
 
   if (verificandoSessao || carregandoTransacoes || !usuario || !userId) {
     return (
@@ -332,12 +342,23 @@ export default function DashboardScreen() {
           }
         >
           <SeletorMes />
+
+          {avisoSituacao && (
+            <TouchableOpacity
+              style={styles.avisoSituacao}
+              disabled={situacao !== 'entrar'}
+              onPress={entrarDeNovo}
+            >
+              <Text style={styles.avisoSituacaoTexto}>{avisoSituacao}</Text>
+            </TouchableOpacity>
+          )}
+
           {/* VISÃO GERAL */}
           <Text style={styles.sectionTitle}>
             Visão geral
           </Text>
 
-          <Text style={{ color: '#64748B', fontSize: 13, marginBottom: 12 }}>Saldo acumulado até este mês: {formatarMoeda(saldoAcumulado)}</Text>
+          <Text style={{ color: '#64748B', fontSize: 13, marginBottom: 12 }}>Saldo até este mês: {formatarMoeda(saldoAcumulado)}</Text>
 
           {/* CARD DO SALDO */}
           <View style={styles.balanceCard}>
@@ -352,7 +373,7 @@ export default function DashboardScreen() {
                 <Text
                   style={styles.balanceTitle}
                 >
-                  Seu saldo atual
+                  Receitas menos despesas
                 </Text>
               </View>
 
@@ -1169,6 +1190,19 @@ export default function DashboardScreen() {
 }
 
 const baseStyles = StyleSheet.create({
+  avisoSituacao: {
+    backgroundColor: '#E2E8F0',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginBottom: 16,
+  },
+  avisoSituacaoTexto: {
+    color: '#162D50',
+    fontSize: 13,
+    lineHeight: 18,
+  },
+
   /* ============================================================
      TELA
   ============================================================ */

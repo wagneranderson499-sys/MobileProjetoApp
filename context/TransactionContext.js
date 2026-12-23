@@ -1,20 +1,16 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+import { AppState } from 'react-native';
+import {
+  aoMudarDados, avisar, contaAtual, excluirTransacao, guardarTransacao,
+  lerSaldoInicial, lerTransacoes, sincronizar,
+} from '../Services/sincronizacao';
 
 const TransactionContext = createContext();
 
-function identificarUsuario(usuario) {
-  if (!usuario || typeof usuario !== 'object') return null;
-  const id = usuario.id ?? usuario.usuarioId;
-  if (id !== null && id !== undefined && String(id).trim()) return String(id);
-  if (typeof usuario.email === 'string' && usuario.email.trim()) {
-    return usuario.email.trim().toLowerCase();
-  }
-  return null;
-}
-
 export function TransactionProvider({ children }) {
   const [transacoes, setTransacoes] = useState([]);
+  const [saldoInicial, setSaldoInicial] = useState(0);
+  const [situacao, setSituacao] = useState('ok');
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState(null);
   const userIdRef = useRef(null);
@@ -22,42 +18,58 @@ export function TransactionProvider({ children }) {
 
   useEffect(() => {
     carregarTransacoes();
-    return () => { generationRef.current += 1; };
+    const pararDeOuvir = aoMudarDados(async (evento) => {
+      const id = evento.id;
+      if (!id || id !== userIdRef.current) return;
+      if (evento.situacao) setSituacao(evento.situacao);
+      if (!evento.dados) return;
+      const [lista, saldo] = await Promise.all([lerTransacoes(id), lerSaldoInicial(id)]);
+      if (userIdRef.current !== id) return;
+      setTransacoes(lista);
+      setSaldoInicial(saldo);
+    });
+    const assinatura = AppState.addEventListener('change', (estado) => {
+      if (estado === 'active') sincronizar();
+    });
+    return () => {
+      generationRef.current += 1;
+      pararDeOuvir();
+      assinatura.remove();
+    };
   }, []);
 
   async function carregarTransacoes() {
     const generation = ++generationRef.current;
-    setLoading(true);
-    // Nunca exibir dados de uma conta enquanto outra é carregada.
-    setTransacoes([]);
-    userIdRef.current = null;
-    setUserId(null);
+    const { id } = await contaAtual();
+    if (generation !== generationRef.current) return;
+    if (id !== userIdRef.current || !id) {
+      // Nunca exibir dados de uma conta enquanto outra é carregada.
+      setLoading(true);
+      setTransacoes([]);
+      setSaldoInicial(0);
+      setSituacao('ok');
+      userIdRef.current = null;
+      setUserId(null);
+    }
     try {
-      const salvo = await AsyncStorage.getItem('@usuario_logado');
-      let usuario = null;
-      try { usuario = salvo ? JSON.parse(salvo) : null; } catch (_) {}
-      const id = identificarUsuario(usuario);
-      if (generation !== generationRef.current) return;
       if (!id) return;
-      const dados = await AsyncStorage.getItem(`@transacoes_user_${id}`);
+      const [lista, saldo] = await Promise.all([lerTransacoes(id), lerSaldoInicial(id)]);
       if (generation !== generationRef.current) return;
-      const lista = dados ? JSON.parse(dados) : [];
       userIdRef.current = id;
       setUserId(id);
-      setTransacoes(Array.isArray(lista) ? lista : []);
+      setTransacoes(lista);
+      setSaldoInicial(saldo);
+      avisar({ id, conta: true });
+      sincronizar();
     } catch (error) {
-      console.error('Erro ao carregar transações da conta:', error);
-      if (generation === generationRef.current) setTransacoes([]);
+      console.error('Erro ao carregar transações:', error);
     } finally {
       if (generation === generationRef.current) setLoading(false);
     }
   }
 
   async function verificarContaAtiva() {
-    const salvo = await AsyncStorage.getItem('@usuario_logado');
-    let usuario = null;
-    try { usuario = salvo ? JSON.parse(salvo) : null; } catch (_) {}
-    const id = identificarUsuario(usuario);
+    const { id } = await contaAtual();
     if (!id || id !== userIdRef.current) {
       await carregarTransacoes();
       throw new Error('Sessão alterada. Aguarde o carregamento da conta e tente novamente.');
@@ -67,29 +79,22 @@ export function TransactionProvider({ children }) {
 
   async function adicionarTransacao(novaTransacao) {
     const id = await verificarContaAtiva();
-    const item = {
+    // Persistir primeiro, só então mostrar sucesso. O envio para a conta vem depois.
+    const lista = await guardarTransacao(id, {
       ...novaTransacao,
       id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
       valor: Number(novaTransacao.valor),
-    };
-    const storageKey = `@transacoes_user_${id}`;
-    const salvas = await AsyncStorage.getItem(storageKey);
-    const lista = salvas ? JSON.parse(salvas) : [];
-    const novaLista = [item, ...(Array.isArray(lista) ? lista : [])];
-    // Persistir primeiro, só então mostrar sucesso.
-    await AsyncStorage.setItem(storageKey, JSON.stringify(novaLista));
-    if (userIdRef.current === id) setTransacoes(novaLista);
+    });
+    if (userIdRef.current === id) setTransacoes(lista);
+    sincronizar();
     return { sucesso: true };
   }
 
   async function removerTransacao(transacaoId) {
     const id = await verificarContaAtiva();
-    const storageKey = `@transacoes_user_${id}`;
-    const salvas = await AsyncStorage.getItem(storageKey);
-    const lista = salvas ? JSON.parse(salvas) : [];
-    const novaLista = (Array.isArray(lista) ? lista : []).filter((t) => t.id !== transacaoId);
-    await AsyncStorage.setItem(storageKey, JSON.stringify(novaLista));
-    if (userIdRef.current === id) setTransacoes(novaLista);
+    const lista = await excluirTransacao(id, transacaoId);
+    if (userIdRef.current === id) setTransacoes(lista);
+    sincronizar();
     return { sucesso: true };
   }
 
@@ -112,7 +117,7 @@ export function TransactionProvider({ children }) {
 
   return (
     <TransactionContext.Provider value={{
-      transacoes, loading, userId, carregarTransacoes,
+      transacoes, saldoInicial, situacao, loading, userId, carregarTransacoes,
       adicionarTransacao, removerTransacao, obterGastosPorCategoria,
     }}>
       {children}
