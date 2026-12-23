@@ -1,19 +1,17 @@
 import React, { useMemo, useState } from 'react';
-import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { File, Paths } from 'expo-file-system';
-import * as Sharing from 'expo-sharing';
 import SeletorMes from '../components/SeletorMes';
 import ItemLancamento, { pedirExclusao } from '../components/ItemLancamento';
+import JanelaExportar from '../components/JanelaExportar';
 import JanelaLancamento from '../components/JanelaLancamento';
 import { Opcoes } from '../components/Janela';
 import { corTema, estilosTema, useTema } from '../context/ThemeContext';
-import { nomeMes, usePeriodo } from '../context/PeriodoContext';
+import { usePeriodo } from '../context/PeriodoContext';
 import { useTransactions } from '../context/TransactionContext';
-import { ehReceita, lerData, resumoDoMes, saldoAteOMes, situacaoDosLimites, somar } from '../Services/financas';
-import { criarPlanilha } from '../Services/planilha';
+import { ehReceita, resumoDoMes } from '../Services/financas';
 
 const FILTROS = [{ valor: '', nome: 'Tudo' }, { valor: 'receita', nome: 'Receitas' }, { valor: 'despesa', nome: 'Despesas' }];
 const simplificar = (texto) => String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -22,49 +20,17 @@ export default function LancamentosScreen() {
   const { escuro } = useTema();
   const estilos = useMemo(() => estilosTema(base, escuro), [escuro]);
   const { periodo } = usePeriodo();
-  const { transacoes, saldoInicial, limites, removerTransacoes } = useTransactions();
+  const { transacoes, removerTransacoes } = useTransactions();
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState('');
   const [janela, setJanela] = useState(null);
+  const [exportando, setExportando] = useState(false);
 
-  const { itens, receitas, despesas } = resumoDoMes(transacoes, periodo);
+  const { itens } = resumoDoMes(transacoes, periodo);
   const procurado = simplificar(busca.trim());
   const visiveis = itens.filter((item) => (
     (!tipo || ehReceita(item) === (tipo === 'receita'))
     && (!procurado || simplificar(`${item.descricao} ${item.categoria}`).includes(procurado))));
-
-  async function exportar() {
-    try {
-      const nomes = [...new Set(itens.filter((item) => !ehReceita(item)).map((item) => item.categoria || 'Outros'))];
-      const bytes = criarPlanilha({
-        mes: nomeMes(periodo).toLowerCase(),
-        receitas,
-        despesas,
-        saldo: saldoAteOMes(transacoes, periodo, saldoInicial),
-        categorias: nomes
-          .map((nome) => ({ nome, valor: somar(itens.filter((item) => (item.categoria || 'Outros') === nome), 'despesa') }))
-          .filter(({ valor }) => valor > 0)
-          .sort((a, b) => b.valor - a.valor),
-        limites: situacaoDosLimites(itens, limites),
-        // A lista da tela vai do mais recente para o mais antigo
-        itens: [...itens].reverse().filter((item) => lerData(item.data)).map((item) => ({
-          data: lerData(item.data), receita: ehReceita(item), descricao: item.descricao,
-          categoria: item.categoria || (ehReceita(item) ? 'Outras receitas' : 'Outros'), valor: Number(item.valor) || 0,
-        })),
-      });
-      const arquivo = new File(Paths.cache, `financecontrol-${periodo}.xlsx`);
-      arquivo.create({ overwrite: true });
-      await arquivo.write(bytes);
-      await Sharing.shareAsync(arquivo.uri, {
-        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        dialogTitle: 'Planilha do mês',
-        UTI: 'org.openxmlformats.spreadsheetml.sheet',
-      });
-    } catch (falha) {
-      console.error('Erro ao exportar planilha:', falha);
-      Alert.alert('Erro', 'Não foi possível gerar a planilha.');
-    }
-  }
 
   return (
     <SafeAreaView style={estilos.tela}>
@@ -102,12 +68,13 @@ export default function LancamentosScreen() {
           </Text>
         )}
         ListFooterComponent={itens.length > 0 && (
-          <TouchableOpacity style={estilos.exportar} onPress={exportar}>
+          <TouchableOpacity style={estilos.exportar} onPress={() => setExportando(true)}>
             <Ionicons name="download-outline" size={19} color={corTema('#162D50', escuro)} />
-            <Text style={estilos.exportarTexto}>Baixar no Excel</Text>
+            <Text style={estilos.exportarTexto}>Exportar o mês</Text>
           </TouchableOpacity>
         )}
       />
+      <JanelaExportar visivel={exportando} aoFechar={() => setExportando(false)} />
       <JanelaLancamento inicio={janela} aoFechar={() => setJanela(null)} />
     </SafeAreaView>
   );

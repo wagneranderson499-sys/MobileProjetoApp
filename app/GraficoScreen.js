@@ -14,13 +14,11 @@ import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTransactions } from '../context/TransactionContext';
 import { useCategorias } from '../context/CategoryContext';
-import { usePeriodo, nomeMes } from '../context/PeriodoContext';
+import { usePeriodo } from '../context/PeriodoContext';
 import SeletorMes from '../components/SeletorMes';
 import ComparacaoMeses from '../components/ComparacaoMeses';
 import { agruparCategorias, formatarMoeda, resumoDoMes, resumoDosMeses } from '../Services/financas';
-import { montarRelatorio } from '../Services/relatorio';
-import * as Print from 'expo-print';
-import * as Sharing from 'expo-sharing';
+import { compartilharPdf } from '../Services/exportar';
 
 const QUANTIDADE_SEGMENTOS = 144;
 const TAMANHO_GRAFICO = 180;
@@ -155,17 +153,7 @@ export default function GraficosScreen() {
     if (exportando) return;
     setExportando(true);
     try {
-      const html = montarRelatorio({ transacoes, periodo, saldoInicial, limites, categorias });
-      const { uri } = await Print.printToFileAsync({ html });
-      if (await Sharing.isAvailableAsync()) {
-        await Sharing.shareAsync(uri, {
-          mimeType: 'application/pdf',
-          dialogTitle: `Relatório de ${nomeMes(periodo)}`,
-          UTI: 'com.adobe.pdf',
-        });
-      } else {
-        Alert.alert('PDF gerado', 'O compartilhamento de arquivos não está disponível neste aparelho.');
-      }
+      await compartilharPdf({ transacoes, periodo, saldoInicial, limites, categorias });
     } catch (erro) {
       console.error('Erro ao gerar PDF:', erro);
       Alert.alert('Erro', 'Não foi possível gerar o relatório em PDF.');

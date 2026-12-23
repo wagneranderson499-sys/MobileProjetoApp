@@ -6,7 +6,7 @@ const ESTILO = {
 };
 const FORMATO_REAIS = '&quot;R$&quot;\\ #,##0.00;\\-&quot;R$&quot;\\ #,##0.00';
 
-const escaparXml = texto => String(texto ?? '')
+export const escaparXml = texto => String(texto ?? '')
     // O XML não aceita caracteres de controle
     .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '')
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -60,7 +60,7 @@ ${barras ? `<conditionalFormatting sqref="${barras}"><cfRule type="dataBar" prio
 }
 
 // Um .xlsx é um arquivo zip com alguns XML dentro. Aqui eles vão sem compressão.
-function juntarEmZip(arquivos) {
+export function juntarEmZip(arquivos) {
     const tabela = Array.from({ length: 256 }, (_, n) => {
         let c = n;
         for (let i = 0; i < 8; i += 1) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
