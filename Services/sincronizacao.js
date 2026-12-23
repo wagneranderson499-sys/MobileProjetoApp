@@ -24,6 +24,8 @@ const chaves = (id) => ({
   transacoes: `@transacoes_user_${id}`,
   categorias: `@categorias_user_${id}`,
   saldoInicial: `@saldo_inicial_user_${id}`,
+  limites: `@limites_user_${id}`,
+  guia: `@guia_visto_user_${id}`,
   pendentes: `@pendentes_user_${id}`,
   sincronizado: `@sincronizado_user_${id}`,
 });
@@ -116,6 +118,9 @@ export async function lerTransacoes(id) {
 export async function lerSaldoInicial(id) {
   return Number(await ler(chaves(id).saldoInicial, 0)) || 0;
 }
+export async function lerLimites(id) {
+  return (await ler(chaves(id).limites, null)) || {};
+}
 export async function jaSincronizou(id) {
   return (await ler(chaves(id).sincronizado, false)) === true;
 }
@@ -135,30 +140,56 @@ function temPendentes(pendentes) {
 }
 // Cada mudança recebe um número. Se mudar de novo durante o envio, o número
 // fica diferente e a mudança continua na lista.
-async function anotar(id, grupo, nome) {
+async function anotar(id, grupo, ...nomes) {
   const pendentes = await lerPendentes(id);
   pendentes.numero += 1;
-  pendentes[grupo][nome] = pendentes.numero;
-  if (grupo === 'excluir') delete pendentes.salvar[nome];
+  nomes.forEach((nome) => {
+    pendentes[grupo][nome] = pendentes.numero;
+    if (grupo === 'excluir') delete pendentes.salvar[nome];
+    if (grupo === 'salvar') delete pendentes.excluir[nome];
+  });
   await gravar(chaves(id).pendentes, pendentes);
 }
 
-export function guardarTransacao(id, item) {
+// Cria os que são novos e troca os que já existem
+export function guardarTransacoes(id, itens) {
   return naFila(async () => {
-    const lista = ordenar([item, ...(await lerTransacoes(id))]);
+    const trocados = new Set(itens.map((item) => item.id));
+    const demais = (await lerTransacoes(id)).filter((item) => !trocados.has(item.id));
+    const lista = ordenar([...itens, ...demais]);
     await gravar(chaves(id).transacoes, lista);
-    await anotar(id, 'salvar', item.id);
+    await anotar(id, 'salvar', ...trocados);
     return lista;
   });
 }
-export function excluirTransacao(id, transacaoId) {
+export function excluirTransacoes(id, ids) {
   return naFila(async () => {
-    const lista = (await lerTransacoes(id)).filter((item) => item.id !== String(transacaoId));
+    const excluidos = new Set(ids.map(String));
+    const lista = (await lerTransacoes(id)).filter((item) => !excluidos.has(item.id));
     await gravar(chaves(id).transacoes, lista);
-    await anotar(id, 'excluir', String(transacaoId));
+    await anotar(id, 'excluir', ...excluidos);
     return lista;
   });
 }
+export function guardarSaldoInicial(id, valor) {
+  return naFila(async () => {
+    await gravar(chaves(id).saldoInicial, valor);
+    await anotar(id, 'ajustes', 'saldoInicial');
+  });
+}
+export function guardarLimites(id, limites) {
+  return naFila(async () => {
+    await gravar(chaves(id).limites, limites);
+    await anotar(id, 'ajustes', 'limites');
+  });
+}
+
+// O guia aparece uma vez, só para quem ainda não tem nada na conta
+export async function precisaDoGuia(id) {
+  if (!(await jaSincronizou(id)) || (await ler(chaves(id).guia, false))) return false;
+  return !(await lerTransacoes(id)).length && !(await lerSaldoInicial(id));
+}
+export const marcarGuiaVisto = (id) => gravar(chaves(id).guia, true);
 
 export function lerCategorias(id) {
   return naFila(async () => {
@@ -172,10 +203,16 @@ export function lerCategorias(id) {
     return lista;
   });
 }
-export function guardarCategorias(id, categorias) {
+export function guardarCategorias(id, categorias, excluida) {
   return naFila(async () => {
     await gravar(chaves(id).categorias, categorias);
     await anotar(id, 'ajustes', 'categorias');
+    // Uma categoria excluída leva o limite dela junto
+    const { [excluida]: limite, ...demais } = await lerLimites(id);
+    if (limite) {
+      await gravar(chaves(id).limites, demais);
+      await anotar(id, 'ajustes', 'limites');
+    }
   });
 }
 function categoriasParaApp(nomes, atuais) {
@@ -206,9 +243,15 @@ async function montarPedido(id) {
     excluir: Object.keys(enviados.excluir),
   };
   const nomes = ((await ler(chaves(id).categorias, null)) || []).map((categoria) => categoria.nome);
-  if (enviados.ajustes.categorias) {
-    pedido.ajustes = { categorias: nomes };
-  } else if (!(await jaSincronizou(id)) && nomes.length
+  const { ajustes } = enviados;
+  if (Object.keys(ajustes).length) {
+    pedido.ajustes = {
+      ...(ajustes.saldoInicial ? { saldoInicial: await lerSaldoInicial(id) } : {}),
+      ...(ajustes.limites ? { limites: await lerLimites(id) } : {}),
+      ...(ajustes.categorias ? { categorias: nomes } : {}),
+    };
+  }
+  if (!ajustes.categorias && !(await jaSincronizou(id)) && nomes.length
       && nomes.join('|') !== CATEGORIAS_PADRAO.map((categoria) => categoria.nome).join('|')) {
     pedido.primeiroEnvio = { categorias: nomes };
   }
@@ -235,8 +278,11 @@ async function aplicarResposta(id, resposta, enviados) {
     .map(paraApp);
   await gravar(chave.transacoes, ordenar([...ficam, ...daConta]));
 
-  const { saldoInicial, categorias } = resposta.ajustes;
-  if (saldoInicial !== null) await gravar(chave.saldoInicial, saldoInicial);
+  const { saldoInicial, categorias, limites } = resposta.ajustes;
+  if (saldoInicial !== null && !pendentes.ajustes.saldoInicial) {
+    await gravar(chave.saldoInicial, saldoInicial);
+  }
+  if (limites && !pendentes.ajustes.limites) await gravar(chave.limites, limites);
   if (categorias?.length && !pendentes.ajustes.categorias) {
     const atuais = (await ler(chave.categorias, null)) || [];
     await gravar(chave.categorias, categoriasParaApp(categorias, atuais));

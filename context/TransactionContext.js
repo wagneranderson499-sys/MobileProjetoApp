@@ -1,8 +1,8 @@
 import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { AppState } from 'react-native';
 import {
-  aoMudarDados, avisar, contaAtual, excluirTransacao, guardarTransacao,
-  lerSaldoInicial, lerTransacoes, sincronizar,
+  aoMudarDados, avisar, contaAtual, excluirTransacoes, guardarLimites, guardarSaldoInicial,
+  guardarTransacoes, lerLimites, lerSaldoInicial, lerTransacoes, sincronizar,
 } from '../Services/sincronizacao';
 
 const TransactionContext = createContext();
@@ -10,6 +10,7 @@ const TransactionContext = createContext();
 export function TransactionProvider({ children }) {
   const [transacoes, setTransacoes] = useState([]);
   const [saldoInicial, setSaldoInicial] = useState(0);
+  const [limites, setLimites] = useState({});
   const [situacao, setSituacao] = useState('ok');
   const [loading, setLoading] = useState(true);
   const [userId, setUserId] = useState(null);
@@ -23,10 +24,13 @@ export function TransactionProvider({ children }) {
       if (!id || id !== userIdRef.current) return;
       if (evento.situacao) setSituacao(evento.situacao);
       if (!evento.dados) return;
-      const [lista, saldo] = await Promise.all([lerTransacoes(id), lerSaldoInicial(id)]);
+      const [lista, saldo, daConta] = await Promise.all([
+        lerTransacoes(id), lerSaldoInicial(id), lerLimites(id),
+      ]);
       if (userIdRef.current !== id) return;
       setTransacoes(lista);
       setSaldoInicial(saldo);
+      setLimites(daConta);
     });
     const assinatura = AppState.addEventListener('change', (estado) => {
       if (estado === 'active') sincronizar();
@@ -47,18 +51,22 @@ export function TransactionProvider({ children }) {
       setLoading(true);
       setTransacoes([]);
       setSaldoInicial(0);
+      setLimites({});
       setSituacao('ok');
       userIdRef.current = null;
       setUserId(null);
     }
     try {
       if (!id) return;
-      const [lista, saldo] = await Promise.all([lerTransacoes(id), lerSaldoInicial(id)]);
+      const [lista, saldo, daConta] = await Promise.all([
+        lerTransacoes(id), lerSaldoInicial(id), lerLimites(id),
+      ]);
       if (generation !== generationRef.current) return;
       userIdRef.current = id;
       setUserId(id);
       setTransacoes(lista);
       setSaldoInicial(saldo);
+      setLimites(daConta);
       avisar({ id, conta: true });
       sincronizar();
     } catch (error) {
@@ -77,48 +85,43 @@ export function TransactionProvider({ children }) {
     return id;
   }
 
-  async function adicionarTransacao(novaTransacao) {
+  // Persistir primeiro, só então mostrar sucesso. O envio para a conta vem depois.
+  async function salvarTransacoes(itens) {
     const id = await verificarContaAtiva();
-    // Persistir primeiro, só então mostrar sucesso. O envio para a conta vem depois.
-    const lista = await guardarTransacao(id, {
-      ...novaTransacao,
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`,
-      valor: Number(novaTransacao.valor),
-    });
+    const momento = Date.now();
+    const lista = await guardarTransacoes(id, itens.map(({ recusado, ...item }, i) => ({
+      ...item,
+      id: item.id || `${momento + i}-${Math.random().toString(36).slice(2, 9)}`,
+    })));
     if (userIdRef.current === id) setTransacoes(lista);
     sincronizar();
-    return { sucesso: true };
   }
 
-  async function removerTransacao(transacaoId) {
+  async function removerTransacoes(ids) {
     const id = await verificarContaAtiva();
-    const lista = await excluirTransacao(id, transacaoId);
+    const lista = await excluirTransacoes(id, ids);
     if (userIdRef.current === id) setTransacoes(lista);
     sincronizar();
-    return { sucesso: true };
   }
 
-  function obterGastosPorCategoria() {
-    const cores = ['#F87171', '#FBBF24', '#34D399', '#60A5FA', '#A78BFA', '#F472B6'];
-    const despesas = transacoes.filter((t) => String(t.tipo || '').toLowerCase() === 'despesa');
-    const agrupado = despesas.reduce((acc, item) => {
-      const cat = item.categoria || 'Outros';
-      acc[cat] = (acc[cat] || 0) + Number(item.valor || 0);
-      return acc;
-    }, {});
-    return Object.keys(agrupado).map((categoria, index) => ({
-      name: categoria,
-      population: agrupado[categoria],
-      color: cores[index % cores.length],
-      legendFontColor: '#94A3B8',
-      legendFontSize: 13,
-    }));
+  async function salvarSaldoInicial(valor) {
+    const id = await verificarContaAtiva();
+    await guardarSaldoInicial(id, valor);
+    if (userIdRef.current === id) setSaldoInicial(valor);
+    sincronizar();
+  }
+
+  async function salvarLimites(novos) {
+    const id = await verificarContaAtiva();
+    await guardarLimites(id, novos);
+    if (userIdRef.current === id) setLimites(novos);
+    sincronizar();
   }
 
   return (
     <TransactionContext.Provider value={{
-      transacoes, saldoInicial, situacao, loading, userId, carregarTransacoes,
-      adicionarTransacao, removerTransacao, obterGastosPorCategoria,
+      transacoes, saldoInicial, limites, situacao, loading, userId, carregarTransacoes,
+      salvarTransacoes, removerTransacoes, salvarSaldoInicial, salvarLimites,
     }}>
       {children}
     </TransactionContext.Provider>

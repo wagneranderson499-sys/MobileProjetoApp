@@ -13,172 +13,19 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useTransactions } from '../context/TransactionContext';
-import { usePeriodo, chaveDaTransacao, nomeMes } from '../context/PeriodoContext';
+import { useCategorias } from '../context/CategoryContext';
+import { usePeriodo, nomeMes } from '../context/PeriodoContext';
 import SeletorMes from '../components/SeletorMes';
+import ComparacaoMeses from '../components/ComparacaoMeses';
+import { agruparCategorias, formatarMoeda, resumoDoMes, resumoDosMeses } from '../Services/financas';
+import { montarRelatorio } from '../Services/relatorio';
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-
-const DEFINICAO_CATEGORIAS = [
-  {
-    nome: 'Alimentação',
-    icone: 'restaurant-outline',
-    cor: '#EF4444',
-  },
-  {
-    nome: 'Transporte',
-    icone: 'car-outline',
-    cor: '#3B82F6',
-  },
-  {
-    nome: 'Contas',
-    icone: 'receipt-outline',
-    cor: '#F59E0B',
-  },
-  {
-    nome: 'Lazer',
-    icone: 'game-controller-outline',
-    cor: '#8B5CF6',
-  },
-  {
-    nome: 'Outros',
-    icone: 'grid-outline',
-    cor: '#64748B',
-  },
-];
 
 const QUANTIDADE_SEGMENTOS = 144;
 const TAMANHO_GRAFICO = 180;
 const TAMANHO_SEGMENTO = 10;
 const RAIO_GRAFICO = 68;
-
-// =====================================================
-// NORMALIZAÇÃO DE TEXTOS
-// =====================================================
-
-function normalizarTexto(valor) {
-  return String(valor ?? '')
-    .trim()
-    .toLocaleLowerCase('pt-BR')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '');
-}
-
-// =====================================================
-// CONVERSÃO DOS VALORES MONETÁRIOS
-// =====================================================
-
-function converterValor(valor) {
-  if (typeof valor === 'number') {
-    return Number.isFinite(valor) ? Math.abs(valor) : 0;
-  }
-
-  if (
-    valor === null ||
-    valor === undefined ||
-    valor === ''
-  ) {
-    return 0;
-  }
-
-  let texto = String(valor)
-    .trim()
-    .replace(/R\$/gi, '')
-    .replace(/\s/g, '');
-
-  // Exemplos: 1.234,56 ou 1234.56
-  if (texto.includes(',')) {
-    texto = texto
-      .replace(/\./g, '')
-      .replace(',', '.');
-  }
-
-  const numero = Number(texto);
-
-  return Number.isFinite(numero)
-    ? Math.abs(numero)
-    : 0;
-}
-
-// =====================================================
-// IDENTIFICAÇÃO DAS CATEGORIAS
-// =====================================================
-
-function resolverCategoria(valorCategoria) {
-  const categoria = normalizarTexto(valorCategoria);
-
-  if (!categoria) {
-    return 'Outros';
-  }
-
-  if (
-    categoria.includes('aliment') ||
-    categoria.includes('mercado') ||
-    categoria.includes('supermerc') ||
-    categoria.includes('restaurante') ||
-    categoria.includes('comida') ||
-    categoria.includes('lanche')
-  ) {
-    return 'Alimentação';
-  }
-
-  if (
-    categoria.includes('transport') ||
-    categoria.includes('combust') ||
-    categoria.includes('gasolina') ||
-    categoria.includes('uber') ||
-    categoria.includes('onibus') ||
-    categoria.includes('passagem')
-  ) {
-    return 'Transporte';
-  }
-
-  if (
-    categoria.includes('conta') ||
-    categoria.includes('agua') ||
-    categoria.includes('luz') ||
-    categoria.includes('energia') ||
-    categoria.includes('internet') ||
-    categoria.includes('aluguel') ||
-    categoria.includes('moradia') ||
-    categoria.includes('telefone') ||
-    categoria.includes('fatura')
-  ) {
-    return 'Contas';
-  }
-
-  if (
-    categoria.includes('lazer') ||
-    categoria.includes('cinema') ||
-    categoria.includes('jogo') ||
-    categoria.includes('entreten') ||
-    categoria.includes('viagem') ||
-    categoria.includes('streaming') ||
-    categoria.includes('passeio') ||
-    categoria.includes('assinatura')
-  ) {
-    return 'Lazer';
-  }
-
-  const correspondencia = DEFINICAO_CATEGORIAS.find(
-    (item) =>
-      normalizarTexto(item.nome) === categoria
-  );
-
-  return correspondencia
-    ? correspondencia.nome
-    : 'Outros';
-}
-
-// =====================================================
-// FORMATAÇÃO DE MOEDA
-// =====================================================
-
-function formatarMoeda(valor) {
-  return Number(valor || 0).toLocaleString('pt-BR', {
-    style: 'currency',
-    currency: 'BRL',
-  });
-}
 
 // =====================================================
 // GERAÇÃO DOS SEGMENTOS COLORIDOS DO GRÁFICO
@@ -288,158 +135,61 @@ export default function GraficosScreen() {
   const { periodo } = usePeriodo();
   const [exportando, setExportando] = useState(false);
 
-  const contexto = useTransactions();
+  const { transacoes, saldoInicial, limites } = useTransactions();
+  const { categorias } = useCategorias();
+  const [quantidade, setQuantidade] = useState(6);
 
-  const transacoes = Array.isArray(contexto?.transacoes)
-    ? contexto.transacoes
-    : [];
+  const mes = useMemo(() => resumoDoMes(transacoes, periodo), [transacoes, periodo]);
+  const meses = useMemo(
+    () => resumoDosMeses(transacoes, periodo, quantidade),
+    [transacoes, periodo, quantidade]
+  );
+  const totalDespesasGeral = mes.despesas;
+  const categoriasCalculadas = useMemo(
+    () => agruparCategorias(mes.itens, categorias)
+      .map((grupo) => ({ ...grupo, cor: grupo.cores[escuro ? 'escuro' : 'claro'] })),
+    [mes, categorias, escuro]
+  );
 
-  const transacoesMes = transacoes.filter(item => chaveDaTransacao(item.data) === periodo);
-  const receitasMes = transacoesMes.filter(item => item.tipo === 'receita').reduce((v,item)=>v+Number(item.valor||0),0);
-  const despesasMes = transacoesMes.filter(item => item.tipo === 'despesa').reduce((v,item)=>v+Number(item.valor||0),0);
-  const escaparHtml = valor => String(valor ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
   async function exportarPdf() {
     if (exportando) return;
     setExportando(true);
     try {
-      const linhas = transacoesMes.map(item => `<tr><td>${escaparHtml(item.data)}</td><td>${escaparHtml(item.descricao)}</td><td>${escaparHtml(item.categoria || '—')}</td><td>${escaparHtml(item.tipo)}</td><td style="text-align:right">${formatarMoeda(item.valor)}</td></tr>`).join('');
-      const categorias = [...new Set(transacoesMes.filter(t=>t.tipo==='despesa').map(t=>t.categoria||'Outros'))];
-      const linhasCategorias = categorias.map(cat=>`<tr><td>${escaparHtml(cat)}</td><td style="text-align:right">${formatarMoeda(transacoesMes.filter(t=>t.tipo==='despesa' && (t.categoria||'Outros')===cat).reduce((v,t)=>v+Number(t.valor||0),0))}</td></tr>`).join('');
-      const html = `<html><head><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font-family:Arial;padding:26px;color:#162D50}h1{font-size:25px}h2{margin-top:30px;font-size:17px}table{width:100%;border-collapse:collapse;font-size:11px}th,td{padding:9px 5px;border-bottom:1px solid #ddd;text-align:left}th{background:#e8eff5}.resumo{background:#f1f5f9;padding:18px;border-radius:8px}small{color:#64748b}</style></head><body><h1>FinanceControl</h1><p>Relatório financeiro — ${escaparHtml(nomeMes(periodo))}</p><small>Gerado em ${new Date().toLocaleDateString('pt-BR')}</small><div class="resumo"><p>Receitas: <b>${formatarMoeda(receitasMes)}</b></p><p>Despesas: <b>${formatarMoeda(despesasMes)}</b></p><p>Resultado do mês: <b>${formatarMoeda(receitasMes-despesasMes)}</b></p></div><h2>Despesas por categoria</h2><table><tr><th>Categoria</th><th>Valor</th></tr>${linhasCategorias || '<tr><td colspan="2">Nenhuma despesa</td></tr>'}</table><h2>Movimentações</h2><table><tr><th>Data</th><th>Descrição</th><th>Categoria</th><th>Tipo</th><th>Valor</th></tr>${linhas || '<tr><td colspan="5">Nenhuma movimentação neste mês</td></tr>'}</table></body></html>`;
+      const html = montarRelatorio({ transacoes, periodo, saldoInicial, limites, categorias });
       const { uri } = await Print.printToFileAsync({ html });
-      if (await Sharing.isAvailableAsync()) await Sharing.shareAsync(uri,{mimeType:'application/pdf',dialogTitle:'Exportar relatório de '+nomeMes(periodo),UTI:'com.adobe.pdf'});
-      else Alert.alert('PDF gerado','O compartilhamento de arquivos não está disponível neste dispositivo.');
-    } catch(e) { console.error(e); Alert.alert('Erro','Não foi possível gerar o relatório em PDF.'); }
-    finally { setExportando(false); }
+      if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(uri, {
+          mimeType: 'application/pdf',
+          dialogTitle: `Relatório de ${nomeMes(periodo)}`,
+          UTI: 'com.adobe.pdf',
+        });
+      } else {
+        Alert.alert('PDF gerado', 'O compartilhamento de arquivos não está disponível neste aparelho.');
+      }
+    } catch (erro) {
+      console.error('Erro ao gerar PDF:', erro);
+      Alert.alert('Erro', 'Não foi possível gerar o relatório em PDF.');
+    } finally {
+      setExportando(false);
+    }
   }
 
   // ===================================================
-  // 1. FILTRA E NORMALIZA AS DESPESAS
-  // ===================================================
-
-  const apenasDespesas = useMemo(() => {
-    return transacoesMes
-      .map((transacao) => {
-        const tipoNormalizado = normalizarTexto(
-          transacao?.tipo ??
-          transacao?.type ??
-          transacao?.tipoTransacao ??
-          ''
-        );
-
-        const valor = converterValor(
-          transacao?.valor ??
-          transacao?.amount ??
-          transacao?.value
-        );
-
-        const categoriaOriginal =
-          transacao?.categoria ??
-          transacao?.category ??
-          transacao?.nomeCategoria ??
-          transacao?.categoriaNome ??
-          'Outros';
-
-        const ehReceita =
-          tipoNormalizado.includes('receita') ||
-          tipoNormalizado.includes('income') ||
-          tipoNormalizado.includes('entrada');
-
-        const tipoIndicaDespesa =
-          tipoNormalizado.includes('despesa') ||
-          tipoNormalizado.includes('gasto') ||
-          tipoNormalizado.includes('expense') ||
-          tipoNormalizado.includes('saida');
-
-        const ehDespesa =
-          !ehReceita &&
-          (tipoIndicaDespesa || !tipoNormalizado);
-
-        return {
-          ...transacao,
-          valorCalculado: valor,
-          categoriaCalculada:
-            resolverCategoria(categoriaOriginal),
-          ehDespesa,
-        };
-      })
-      .filter(
-        (transacao) =>
-          transacao.ehDespesa &&
-          transacao.valorCalculado > 0
-      );
-  }, [transacoesMes]);
-
-  // ===================================================
-  // 2. TOTAL GERAL DOS GASTOS
-  // ===================================================
-
-  const totalDespesasGeral = useMemo(() => {
-    return apenasDespesas.reduce(
-      (total, transacao) =>
-        total + transacao.valorCalculado,
-      0
-    );
-  }, [apenasDespesas]);
-
-  // ===================================================
-  // 3. CALCULA OS TOTAIS DE CADA CATEGORIA
-  // ===================================================
-
-  const categoriasCalculadas = useMemo(() => {
-    return DEFINICAO_CATEGORIAS
-      .map((categoria) => {
-        const itensCategoria = apenasDespesas.filter(
-          (transacao) =>
-            transacao.categoriaCalculada === categoria.nome
-        );
-
-        const totalCategoria = itensCategoria.reduce(
-          (total, transacao) =>
-            total + transacao.valorCalculado,
-          0
-        );
-
-        const porcentagem =
-          totalDespesasGeral > 0
-            ? (totalCategoria / totalDespesasGeral) * 100
-            : 0;
-
-        return {
-          ...categoria,
-          total: totalCategoria,
-          porcentagem,
-          itens: itensCategoria,
-        };
-      })
-      .filter((categoria) => categoria.total > 0)
-      .sort((a, b) => b.total - a.total)
-      .map((categoria) => ({
-        ...categoria,
-        porcentagem:
-          totalDespesasGeral > 0
-            ? Math.round(
-                (categoria.total / totalDespesasGeral) * 100
-              )
-            : 0,
-      }));
-  }, [apenasDespesas, totalDespesasGeral]);
-
-  // ===================================================
-  // 4. SEGMENTOS DO GRÁFICO CIRCULAR
+  // SEGMENTOS DO GRÁFICO CIRCULAR
   // ===================================================
 
   const segmentosDonut = useMemo(
     () =>
+      // O cartão do gráfico é escuro nos dois temas
       criarSegmentosDonut(
-        categoriasCalculadas,
+        categoriasCalculadas.map((grupo) => ({ ...grupo, cor: grupo.cores.escuro })),
         totalDespesasGeral
       ),
     [categoriasCalculadas, totalDespesasGeral]
   );
 
   // ===================================================
-  // 5. INTERFACE
+  // INTERFACE
   // ===================================================
 
   return (
@@ -462,11 +212,11 @@ export default function GraficosScreen() {
 
           <View>
             <Text style={styles.headerTitle}>
-              Análise Visual
+              Gráficos
             </Text>
 
             <Text style={styles.headerSub}>
-              Distribuição dos seus gastos
+              Gastos, meses e relatórios
             </Text>
           </View>
         </View>
@@ -577,7 +327,7 @@ export default function GraficosScreen() {
                   <View
                     style={[
                       styles.legendDot,
-                      { backgroundColor: item.cor },
+                      { backgroundColor: item.cores.escuro },
                     ]}
                   />
 
@@ -593,6 +343,14 @@ export default function GraficosScreen() {
             )}
           </View>
         </View>
+
+        <ComparacaoMeses
+          meses={meses}
+          quantidade={quantidade}
+          aoMudar={setQuantidade}
+          transacoes={transacoes}
+          saldoInicial={saldoInicial}
+        />
 
         {/* TÍTULO DO DETALHAMENTO */}
         <View style={styles.sectionHeader}>
@@ -632,8 +390,7 @@ export default function GraficosScreen() {
               </Text>
 
               <Text style={styles.emptyCardText}>
-                Adicione despesas no Dashboard para visualizar
-                seus gráficos.
+                Adicione despesas no Início para ver seus gráficos.
               </Text>
             </View>
           ) : (
@@ -745,7 +502,7 @@ export default function GraficosScreen() {
                       </View>
 
                       <Text style={styles.infoItemValue}>
-                        {formatarMoeda(item.valorCalculado)}
+                        {formatarMoeda(item.valor)}
                       </Text>
                     </View>
                   ))}
@@ -1102,7 +859,7 @@ const baseStyles = StyleSheet.create({
 
   infoCategoryCount: {
     fontSize: 10,
-    color: '#CBD5E1',
+    color: '#C9D4E2',
     marginTop: 3,
   },
 
@@ -1171,7 +928,7 @@ const baseStyles = StyleSheet.create({
 
   infoItemTitle: {
     fontSize: 12,
-    color: '#CBD5E1',
+    color: '#C9D4E2',
     flex: 1,
   },
 

@@ -17,8 +17,11 @@ export const moverMes = (chave,delta) => { const [ano,mes]=chave.split('-').map(
 export function PeriodoProvider({children}) {
   const [periodo,setPeriodo]=useState(chaveMesAtual);
   useEffect(()=>{
-    const assinatura=AppState.addEventListener('change',estado=>{if(estado==='active') setPeriodo(chaveMesAtual());});
-    const timer=setInterval(()=>setPeriodo(atual=>atual===chaveMesAtual()?atual:chaveMesAtual()),60000);
+    // Quando o mês vira, acompanha só quem estava no mês atual. Quem está vendo outro mês continua nele.
+    let ultimo=chaveMesAtual();
+    const conferir=()=>{const agora=chaveMesAtual();if(agora===ultimo) return;const antes=ultimo;ultimo=agora;setPeriodo(p=>p===antes?agora:p);};
+    const assinatura=AppState.addEventListener('change',estado=>{if(estado==='active') conferir();});
+    const timer=setInterval(conferir,60000);
     return ()=>{assinatura.remove();clearInterval(timer);};
   },[]);
   return <PeriodoContext.Provider value={{periodo,setPeriodo}}>{children}</PeriodoContext.Provider>;

@@ -513,6 +513,41 @@ export default function ConfiguracaoScreen() {
               color="#94A3B8"
             />
           </TouchableOpacity>
+
+          <View style={styles.divider} />
+
+          <TouchableOpacity
+            style={styles.optionRow}
+            onPress={() =>
+              router.replace({ pathname: '/DashboardScreen', params: { guia: '1' } })
+            }
+          >
+            <View style={styles.optionLeft}>
+              <View style={styles.optionIcon}>
+                <Ionicons
+                  name="help-circle-outline"
+                  size={20}
+                  color={escuro ? '#DCE7F5' : '#162D50'}
+                />
+              </View>
+
+              <View>
+                <Text style={styles.optionText}>
+                  Ver o guia de novo
+                </Text>
+
+                <Text style={styles.optionSubtext}>
+                  Os três primeiros passos
+                </Text>
+              </View>
+            </View>
+
+            <Ionicons
+              name="chevron-forward"
+              size={20}
+              color="#94A3B8"
+            />
+          </TouchableOpacity>
         </View>
 
         {/* PREFERÊNCIAS */}

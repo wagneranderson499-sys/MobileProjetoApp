@@ -28,10 +28,10 @@ export function CategoryProvider({ children }) {
     });
   }, []);
 
-  const salvarCategorias = async (novasCategorias) => {
+  const salvarCategorias = async (novasCategorias, excluida) => {
     if (!contaRef.current) return;
     try {
-      await guardarCategorias(contaRef.current, novasCategorias);
+      await guardarCategorias(contaRef.current, novasCategorias, excluida);
       sincronizar();
     } catch (error) {
       console.error('Erro ao salvar categorias:', error);
@@ -60,7 +60,7 @@ export function CategoryProvider({ children }) {
     const atualizadas = categorias.filter((cat) => cat.id !== id);
     if (atualizadas.length === categorias.length) return false;
     setCategorias(atualizadas);
-    salvarCategorias(atualizadas);
+    salvarCategorias(atualizadas, categorias.find((cat) => cat.id === id).nome);
     return true;
   };
 

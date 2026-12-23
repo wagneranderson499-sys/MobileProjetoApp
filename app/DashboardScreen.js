@@ -1,5 +1,5 @@
 import { useTema, estilosTema } from '../context/ThemeContext';
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect, useRef } from 'react';
 
 import {
   StyleSheet,
@@ -7,25 +7,26 @@ import {
   View,
   ScrollView,
   TouchableOpacity,
-  Modal,
-  TextInput,
-  Alert,
-  KeyboardAvoidingView,
-  Platform,
-  Keyboard,
   StatusBar,
   ActivityIndicator,
 } from 'react-native';
 
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { useTransactions } from '../context/TransactionContext';
-import { useCategorias } from '../context/CategoryContext';
-import { usePeriodo, chaveDaTransacao } from '../context/PeriodoContext';
+import { usePeriodo } from '../context/PeriodoContext';
 import SeletorMes from '../components/SeletorMes';
+import JanelaLancamento from '../components/JanelaLancamento';
+import JanelaSaldo from '../components/JanelaSaldo';
+import JanelaLimites from '../components/JanelaLimites';
+import CartaoLimites from '../components/CartaoLimites';
+import ItemLancamento, { pedirExclusao } from '../components/ItemLancamento';
+import Guia from '../components/Guia';
+import { formatarMoeda, resumoDoMes, saldoAteOMes } from '../Services/financas';
+import { marcarGuiaVisto, precisaDoGuia } from '../Services/sincronizacao';
 
 export default function DashboardScreen() {
   const { escuro } = useTema();
@@ -42,21 +43,41 @@ export default function DashboardScreen() {
     loading: carregandoTransacoes,
     userId,
     carregarTransacoes,
-    adicionarTransacao,
-    removerTransacao,
+    limites,
+    removerTransacoes,
   } = useTransactions();
 
-  const transacoesMes = transacoes.filter(item => chaveDaTransacao(item.data) === periodo);
-  const saldoAcumulado = transacoes.filter(item => { const mes = chaveDaTransacao(item.data); return mes && mes <= periodo; }).reduce((total,item) => total + (item.tipo === 'receita' ? 1 : -1) * Number(item.valor || 0),saldoInicial);
+  const { itens: transacoesMes, receitas: totalReceitas, despesas: totalDespesas, resultado: saldoAtual } =
+    resumoDoMes(transacoes, periodo);
+  const saldoAcumulado = saldoAteOMes(transacoes, periodo, saldoInicial);
 
-  const { categorias } = useCategorias();
+  // null fecha a janela. Veja JanelaLancamento para o formato.
+  const [lancamento, setLancamento] = useState(null);
+  const [saldoAberto, setSaldoAberto] = useState(false);
+  const [limitesAbertos, setLimitesAbertos] = useState(false);
 
-  const [modalVisible, setModalVisible] = useState(false);
-  const [tipoTransacao, setTipoTransacao] = useState('receita');
-  const [valor, setValor] = useState('');
-  const [descricao, setDescricao] = useState('');
-  const [categoriaSelecionada, setCategoriaSelecionada] =
-    useState(null);
+  // Guia: 1 saldo inicial, 2 primeiro lançamento, 3 gráficos
+  const [passoGuia, setPassoGuia] = useState(0);
+  const rolagem = useRef(null);
+  const posicaoBotoes = useRef(0);
+  const { guia } = useLocalSearchParams();
+
+  useEffect(() => {
+    if (!userId || passoGuia) return;
+    if (guia) setPassoGuia(1);
+    else precisaDoGuia(userId).then((precisa) => { if (precisa) setPassoGuia((passo) => passo || 1); });
+    // "situacao" muda quando os dados da conta terminam de chegar
+  }, [userId, guia, situacao]);
+  useEffect(() => {
+    if (passoGuia === 2) rolagem.current?.scrollTo({ y: Math.max(posicaoBotoes.current - 60, 0), animated: true });
+  }, [passoGuia]);
+
+  const terminarGuia = async () => {
+    await marcarGuiaVisto(userId);
+    setPassoGuia(0);
+    if (guia) router.setParams({ guia: undefined });
+  };
+  const lancamentoSalvo = () => setPassoGuia((passo) => (passo === 2 ? 3 : passo));
 
   useFocusEffect(useCallback(() => {
     let ativo = true;
@@ -83,193 +104,6 @@ export default function DashboardScreen() {
   }, []));
 
   const nomeUsuario = usuario?.nome || 'Usuário';
-
-  const totalReceitas = transacoesMes
-    .filter((item) => item.tipo === 'receita')
-    .reduce(
-      (total, item) =>
-        total + Number(item.valor || 0),
-      0
-    );
-
-  const totalDespesas = transacoesMes
-    .filter((item) => item.tipo === 'despesa')
-    .reduce(
-      (total, item) =>
-        total + Number(item.valor || 0),
-      0
-    );
-
-  const saldoAtual =
-    totalReceitas - totalDespesas;
-
-  const formatarMoeda = (valor) => {
-    return Number(valor || 0).toLocaleString(
-      'pt-BR',
-      {
-        style: 'currency',
-        currency: 'BRL',
-      }
-    );
-  };
-
-  const obterDataAtual = () => {
-    const hoje = new Date();
-
-    const dia = String(
-      hoje.getDate()
-    ).padStart(2, '0');
-
-    const mes = String(
-      hoje.getMonth() + 1
-    ).padStart(2, '0');
-
-    const ano = hoje.getFullYear();
-
-    return `${dia}/${mes}/${ano}`;
-  };
-
-  const abrirModal = (tipo) => {
-    setTipoTransacao(tipo);
-    setValor('');
-    setDescricao('');
-
-    if (tipo === 'despesa') {
-      setCategoriaSelecionada(
-        categorias?.[0] || null
-      );
-    } else {
-      setCategoriaSelecionada(null);
-    }
-
-    setModalVisible(true);
-  };
-
-  const fecharModal = () => {
-    Keyboard.dismiss();
-
-    setModalVisible(false);
-    setValor('');
-    setDescricao('');
-    setCategoriaSelecionada(null);
-  };
-
-  const handleSalvarTransacao = async () => {
-    const valorNumerico = Number(
-      valor
-        .replace(/\./g, '')
-        .replace(',', '.')
-    );
-
-    if (
-      !valor.trim() ||
-      isNaN(valorNumerico) ||
-      valorNumerico <= 0
-    ) {
-      Alert.alert(
-        'Atenção',
-        'Digite um valor válido.'
-      );
-      return;
-    }
-
-    if (!descricao.trim()) {
-      Alert.alert(
-        'Atenção',
-        'Digite uma pequena descrição.'
-      );
-      return;
-    }
-
-    if (
-      tipoTransacao === 'despesa' &&
-      !categoriaSelecionada
-    ) {
-      Alert.alert(
-        'Atenção',
-        'Selecione uma categoria para a despesa.'
-      );
-      return;
-    }
-
-    const novaTransacao = {
-      id: Date.now().toString(),
-      tipo: tipoTransacao,
-      valor: valorNumerico,
-      descricao: descricao.trim(),
-      data: obterDataAtual(),
-
-      categoria:
-        tipoTransacao === 'despesa'
-          ? categoriaSelecionada?.nome ||
-            'Outros'
-          : null,
-
-      icone:
-        tipoTransacao === 'receita'
-          ? 'arrow-up-outline'
-          : 'arrow-down-outline',
-    };
-
-    try {
-      await adicionarTransacao(
-        novaTransacao
-      );
-
-      Keyboard.dismiss();
-      fecharModal();
-
-      Alert.alert(
-        'Sucesso',
-        tipoTransacao === 'receita'
-          ? 'Receita adicionada com sucesso!'
-          : 'Despesa adicionada com sucesso!'
-      );
-    } catch (error) {
-      console.error(
-        'Erro ao adicionar transação:',
-        error
-      );
-
-      Alert.alert(
-        'Erro',
-        'Não foi possível salvar a transação.'
-      );
-    }
-  };
-
-  const handleExcluirTransacao = (id) => {
-    Alert.alert(
-      'Excluir transação',
-      'Tem certeza que deseja excluir esta transação?',
-      [
-        {
-          text: 'Cancelar',
-          style: 'cancel',
-        },
-        {
-          text: 'Excluir',
-          style: 'destructive',
-
-          onPress: async () => {
-            try {
-              await removerTransacao(id);
-            } catch (error) {
-              console.error(
-                'Erro ao excluir transação:',
-                error
-              );
-
-              Alert.alert(
-                'Erro',
-                'Não foi possível excluir a transação.'
-              );
-            }
-          },
-        },
-      ]
-    );
-  };
 
   // A lista já vem do mais recente para o mais antigo
   const transacoesRecentes = transacoesMes.slice(0, 5);
@@ -329,13 +163,14 @@ export default function DashboardScreen() {
             <Ionicons
               name="settings-outline"
               size={22}
-              color="#162D50"
+              color={escuro ? '#DCE7F5' : '#162D50'}
             />
           </TouchableOpacity>
         </View>
 
         {/* CONTEÚDO */}
         <ScrollView
+          ref={rolagem}
           showsVerticalScrollIndicator={false}
           contentContainerStyle={
             styles.scrollContent
@@ -358,7 +193,18 @@ export default function DashboardScreen() {
             Visão geral
           </Text>
 
-          <Text style={{ color: '#64748B', fontSize: 13, marginBottom: 12 }}>Saldo até este mês: {formatarMoeda(saldoAcumulado)}</Text>
+          <View style={styles.saldoLinha}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.saldoRotulo}>Saldo no fim do mês</Text>
+              <Text style={styles.saldoValor}>{formatarMoeda(saldoAcumulado)}</Text>
+              {saldoInicial !== 0 && (
+                <Text style={styles.saldoRotulo}>Inclui {formatarMoeda(saldoInicial)} de saldo inicial</Text>
+              )}
+            </View>
+            <TouchableOpacity style={styles.saldoBotao} onPress={() => setSaldoAberto(true)}>
+              <Text style={styles.saldoBotaoTexto}>Ajustar</Text>
+            </TouchableOpacity>
+          </View>
 
           {/* CARD DO SALDO */}
           <View style={styles.balanceCard}>
@@ -444,13 +290,16 @@ export default function DashboardScreen() {
             Adicionar lançamento
           </Text>
 
-          <View style={styles.actionsRow}>
+          <View
+            style={[styles.actionsRow, passoGuia === 2 && styles.destaque]}
+            onLayout={(evento) => { posicaoBotoes.current = evento.nativeEvent.layout.y; }}
+          >
             {/* RECEITA */}
             <TouchableOpacity
               style={styles.actionCard}
               activeOpacity={0.85}
               onPress={() =>
-                abrirModal('receita')
+                setLancamento({ tipo: 'receita' })
               }
             >
               <View
@@ -495,7 +344,7 @@ export default function DashboardScreen() {
               style={styles.actionCard}
               activeOpacity={0.85}
               onPress={() =>
-                abrirModal('despesa')
+                setLancamento({ tipo: 'despesa' })
               }
             >
               <View
@@ -554,14 +403,14 @@ export default function DashboardScreen() {
               <TouchableOpacity
                 onPress={() =>
                   router.push(
-                    '/GraficoScreen'
+                    '/LancamentosScreen'
                   )
                 }
               >
                 <Text
                   style={styles.seeMore}
                 >
-                  Ver gráficos
+                  Ver todos
                 </Text>
               </TouchableOpacity>
             </View>
@@ -595,129 +444,19 @@ export default function DashboardScreen() {
                 </Text>
               </View>
             ) : (
-              transacoesRecentes.map(
-                (item, index) => {
-                  const isReceita =
-                    item.tipo === 'receita';
-
-                  return (
-                    <View
-                      key={
-                        item.id?.toString() ||
-                        index.toString()
-                      }
-                      style={[
-                        styles.transactionRow,
-
-                        index !==
-                          transacoesRecentes.length -
-                            1 &&
-                          styles.transactionBorder,
-                      ]}
-                    >
-                      <View
-                        style={[
-                          styles.transactionIcon,
-                          {
-                            backgroundColor:
-                              isReceita
-                                ? '#D1FAE5'
-                                : '#FEE2E2',
-                          },
-                        ]}
-                      >
-                        <Ionicons
-                          name={
-                            isReceita
-                              ? 'arrow-up-outline'
-                              : 'arrow-down-outline'
-                          }
-                          size={19}
-                          color={
-                            isReceita
-                              ? '#10B981'
-                              : '#EF4444'
-                          }
-                        />
-                      </View>
-
-                      <View
-                        style={
-                          styles.transactionInfo
-                        }
-                      >
-                        <Text
-                          style={
-                            styles.transactionTitle
-                          }
-                          numberOfLines={1}
-                        >
-                          {item.descricao ||
-                            (isReceita
-                              ? 'Receita'
-                              : 'Despesa')}
-                        </Text>
-
-                        <Text
-                          style={
-                            styles.transactionSub
-                          }
-                          numberOfLines={1}
-                        >
-                          {isReceita
-                            ? 'Receita'
-                            : item.categoria ||
-                              'Outros'}
-                        </Text>
-                      </View>
-
-                      <View
-                        style={
-                          styles.transactionRight
-                        }
-                      >
-                        <Text
-                          style={[
-                            styles.transactionValue,
-                            {
-                              color: isReceita
-                                ? '#10B981'
-                                : '#EF4444',
-                            },
-                          ]}
-                        >
-                          {isReceita
-                            ? '+ '
-                            : '- '}
-
-                          {formatarMoeda(
-                            item.valor
-                          )}
-                        </Text>
-
-                        <TouchableOpacity
-                          onPress={() =>
-                            handleExcluirTransacao(
-                              item.id
-                            )
-                          }
-                          style={
-                            styles.deleteButton
-                          }
-                        >
-                          <Ionicons
-                            name="trash-outline"
-                            size={17}
-                            color="#CBD5E1"
-                          />
-                        </TouchableOpacity>
-                      </View>
-                    </View>
-                  );
-                }
-              )
+              transacoesRecentes.map((item, index) => (
+                <ItemLancamento
+                  key={item.id}
+                  item={item}
+                  comBorda={index < transacoesRecentes.length - 1}
+                  aoEditar={() => setLancamento({ item })}
+                  aoExcluir={() => pedirExclusao(item, transacoes, removerTransacoes)}
+                />
+              ))
             )}
           </View>
+
+          <CartaoLimites itens={transacoesMes} limites={limites} aoDefinir={() => setLimitesAbertos(true)} />
         </ScrollView>
 
         {/* =====================================================
@@ -761,7 +500,7 @@ export default function DashboardScreen() {
 
           {/* GRÁFICOS */}
           <TouchableOpacity
-            style={styles.tabItem}
+            style={[styles.tabItem, passoGuia === 3 && styles.abaDestaque]}
             activeOpacity={0.7}
             onPress={() =>
               router.replace(
@@ -810,380 +549,32 @@ export default function DashboardScreen() {
           </TouchableOpacity>
         </View>
 
-        {/* =====================================================
-            MODAL
-        ===================================================== */}
-        <Modal
-          visible={modalVisible}
-          transparent
-          animationType="slide"
-          onRequestClose={fecharModal}
-        >
-          <KeyboardAvoidingView
-            style={styles.modalKeyboard}
-            behavior={
-              Platform.OS === 'ios'
-                ? 'padding'
-                : 'height'
-            }
-          >
-            <View
-              style={styles.modalOverlay}
-            >
-              <View
-                style={styles.modalContainer}
-              >
-                {/* CABEÇALHO DO MODAL */}
-                <View
-                  style={styles.modalHeader}
-                >
-                  <View
-                    style={[
-                      styles.modalIcon,
-                      {
-                        backgroundColor:
-                          tipoTransacao ===
-                          'receita'
-                            ? '#D1FAE5'
-                            : '#FEE2E2',
-                      },
-                    ]}
-                  >
-                    <Ionicons
-                      name={
-                        tipoTransacao ===
-                        'receita'
-                          ? 'arrow-up-outline'
-                          : 'arrow-down-outline'
-                      }
-                      size={23}
-                      color={
-                        tipoTransacao ===
-                        'receita'
-                          ? '#10B981'
-                          : '#EF4444'
-                      }
-                    />
-                  </View>
+        {passoGuia > 1 && !lancamento && (
+          <Guia
+            passo={passoGuia}
+            distancia={84 + insets.bottom}
+            aoPular={terminarGuia}
+            aoAvancar={async () => {
+              if (passoGuia === 2) return setPassoGuia(3);
+              await terminarGuia();
+              router.replace('/GraficoScreen');
+            }}
+          />
+        )}
 
-                  <View
-                    style={
-                      styles.modalTitleContainer
-                    }
-                  >
-                    <Text
-                      style={
-                        styles.modalTitle
-                      }
-                    >
-                      {tipoTransacao ===
-                      'receita'
-                        ? 'Nova Receita'
-                        : 'Nova Despesa'}
-                    </Text>
-
-                    <Text
-                      style={
-                        styles.modalSubtitle
-                      }
-                    >
-                      {tipoTransacao ===
-                      'receita'
-                        ? 'Registre uma nova entrada'
-                        : 'Registre uma nova saída'}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={
-                      styles.closeButton
-                    }
-                    onPress={fecharModal}
-                  >
-                    <Ionicons
-                      name="close"
-                      size={22}
-                      color="#64748B"
-                    />
-                  </TouchableOpacity>
-                </View>
-
-                <ScrollView
-                  showsVerticalScrollIndicator={
-                    false
-                  }
-                  keyboardShouldPersistTaps="handled"
-                  contentContainerStyle={
-                    styles.modalScrollContent
-                  }
-                >
-                  {/* VALOR */}
-                  <View
-                    style={styles.inputGroup}
-                  >
-                    <Text
-                      style={styles.inputLabel}
-                    >
-                      Valor
-                    </Text>
-
-                    <View
-                      style={
-                        styles.inputContainer
-                      }
-                    >
-                      <Text
-                        style={
-                          styles.currencySymbol
-                        }
-                      >
-                        R$
-                      </Text>
-
-                      <TextInput
-                        style={
-                          styles.modalInput
-                        }
-                        placeholder="0,00"
-                        placeholderTextColor="#94A3B8"
-                        value={valor}
-                        onChangeText={setValor}
-                        keyboardType="decimal-pad"
-                        returnKeyType="next"
-                      />
-                    </View>
-                  </View>
-
-                  {/* DESCRIÇÃO */}
-                  <View
-                    style={styles.inputGroup}
-                  >
-                    <Text
-                      style={styles.inputLabel}
-                    >
-                      Descrição
-                    </Text>
-
-                    <View
-                      style={
-                        styles.inputContainer
-                      }
-                    >
-                      <Ionicons
-                        name="create-outline"
-                        size={19}
-                        color="#64748B"
-                      />
-
-                      <TextInput
-                        style={
-                          styles.modalInput
-                        }
-                        placeholder={
-                          tipoTransacao ===
-                          'receita'
-                            ? 'Ex: Salário'
-                            : 'Ex: Mercado'
-                        }
-                        placeholderTextColor="#94A3B8"
-                        value={descricao}
-                        onChangeText={
-                          setDescricao
-                        }
-                        autoCapitalize="sentences"
-                        returnKeyType="done"
-                      />
-                    </View>
-                  </View>
-
-                  {/* CATEGORIAS */}
-                  {tipoTransacao ===
-                    'despesa' && (
-                    <View
-                      style={
-                        styles.inputGroup
-                      }
-                    >
-                      <Text
-                        style={
-                          styles.inputLabel
-                        }
-                      >
-                        Categoria
-                      </Text>
-
-                      <Text
-                        style={
-                          styles.categoryHint
-                        }
-                      >
-                        Selecione uma categoria
-                        para organizar sua
-                        despesa.
-                      </Text>
-
-                      <View
-                        style={
-                          styles.categoriesContainer
-                        }
-                      >
-                        {categorias &&
-                        categorias.length > 0 ? (
-                          categorias.map(
-                            (categoria) => {
-                              const selecionada =
-                                categoriaSelecionada
-                                  ?.id ===
-                                categoria.id;
-
-                              return (
-                                <TouchableOpacity
-                                  key={
-                                    categoria.id
-                                  }
-                                  activeOpacity={
-                                    0.8
-                                  }
-                                  onPress={() =>
-                                    setCategoriaSelecionada(
-                                      categoria
-                                    )
-                                  }
-                                  style={[
-                                    styles.categoryOption,
-                                    selecionada &&
-                                      styles.categoryOptionSelected,
-                                  ]}
-                                >
-                                  <View
-                                    style={[
-                                      styles.categoryOptionIcon,
-                                      selecionada &&
-                                        styles.categoryOptionIconSelected,
-                                    ]}
-                                  >
-                                    <Ionicons
-                                      name={
-                                        categoria.icone ||
-                                        'pricetag-outline'
-                                      }
-                                      size={18}
-                                      color={
-                                        selecionada
-                                          ? '#FFFFFF'
-                                          : '#162D50'
-                                      }
-                                    />
-                                  </View>
-
-                                  <Text
-                                    style={[
-                                      styles.categoryOptionText,
-                                      selecionada &&
-                                        styles.categoryOptionTextSelected,
-                                    ]}
-                                    numberOfLines={
-                                      1
-                                    }
-                                  >
-                                    {
-                                      categoria.nome
-                                    }
-                                  </Text>
-
-                                  {selecionada && (
-                                    <Ionicons
-                                      name="checkmark-circle"
-                                      size={19}
-                                      color="#10B981"
-                                    />
-                                  )}
-                                </TouchableOpacity>
-                              );
-                            }
-                          )
-                        ) : (
-                          <View
-                            style={
-                              styles.noCategories
-                            }
-                          >
-                            <Ionicons
-                              name="pricetag-outline"
-                              size={20}
-                              color="#94A3B8"
-                            />
-
-                            <Text
-                              style={
-                                styles.noCategoriesText
-                              }
-                            >
-                              Nenhuma categoria
-                              cadastrada.
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                    </View>
-                  )}
-
-                  {/* SALVAR */}
-                  <TouchableOpacity
-                    style={[
-                      styles.saveButton,
-                      {
-                        backgroundColor:
-                          tipoTransacao ===
-                          'receita'
-                            ? '#10B981'
-                            : '#162D50',
-                      },
-                    ]}
-                    activeOpacity={0.85}
-                    onPress={
-                      handleSalvarTransacao
-                    }
-                  >
-                    <Ionicons
-                      name="checkmark-circle-outline"
-                      size={20}
-                      color="#FFFFFF"
-                    />
-
-                    <Text
-                      style={
-                        styles.saveButtonText
-                      }
-                    >
-                      Salvar{' '}
-                      {tipoTransacao ===
-                      'receita'
-                        ? 'Receita'
-                        : 'Despesa'}
-                    </Text>
-                  </TouchableOpacity>
-
-                  {/* CANCELAR */}
-                  <TouchableOpacity
-                    style={
-                      styles.cancelButton
-                    }
-                    onPress={fecharModal}
-                  >
-                    <Text
-                      style={
-                        styles.cancelButtonText
-                      }
-                    >
-                      Cancelar
-                    </Text>
-                  </TouchableOpacity>
-                </ScrollView>
-              </View>
-            </View>
-          </KeyboardAvoidingView>
-        </Modal>
+        <JanelaLancamento inicio={lancamento} aoFechar={() => setLancamento(null)} aoSalvar={lancamentoSalvo} />
+        <JanelaSaldo
+          visivel={saldoAberto || passoGuia === 1}
+          guia={passoGuia === 1}
+          aoFechar={() => (passoGuia === 1 ? terminarGuia() : setSaldoAberto(false))}
+          aoSalvar={() => (passoGuia === 1 ? setPassoGuia(2) : setSaldoAberto(false))}
+          aoVirarReceita={(valor) => {
+            setSaldoAberto(false);
+            // No iPhone uma janela só abre depois que a outra termina de fechar
+            setTimeout(() => setLancamento({ tipo: 'receita', valor, descontarDoSaldo: valor }), 400);
+          }}
+        />
+        <JanelaLimites visivel={limitesAbertos} aoFechar={() => setLimitesAbertos(false)} />
       </View>
     </SafeAreaView>
   );
@@ -1300,7 +691,7 @@ const baseStyles = StyleSheet.create({
 
   balanceLabel: {
     fontSize: 10,
-    color: '#CBD5E1',
+    color: '#C9D4E2',
     fontWeight: '700',
     letterSpacing: 0.7,
   },
@@ -1344,7 +735,7 @@ const baseStyles = StyleSheet.create({
 
   summaryLabel: {
     fontSize: 9,
-    color: '#94A3B8',
+    color: '#C9D4E2',
     fontWeight: '700',
     letterSpacing: 0.6,
   },
@@ -1487,58 +878,6 @@ const baseStyles = StyleSheet.create({
     marginTop: 5,
   },
 
-  transactionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 13,
-  },
-
-  transactionBorder: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-
-  transactionIcon: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  transactionInfo: {
-    flex: 1,
-    marginLeft: 11,
-    minWidth: 0,
-  },
-
-  transactionTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#162D50',
-  },
-
-  transactionSub: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginTop: 3,
-  },
-
-  transactionRight: {
-    alignItems: 'flex-end',
-    marginLeft: 10,
-  },
-
-  transactionValue: {
-    fontSize: 12,
-    fontWeight: '800',
-  },
-
-  deleteButton: {
-    marginTop: 4,
-    padding: 2,
-  },
-
   /* ============================================================
      BARRA INFERIOR
      EXATAMENTE NO PADRÃO DO GRÁFICOS
@@ -1607,201 +946,11 @@ const baseStyles = StyleSheet.create({
     borderRadius: 3,
   },
 
-  /* ============================================================
-     MODAL
-  ============================================================ */
-
-  modalKeyboard: {
-    flex: 1,
-  },
-
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.45)',
-    justifyContent: 'flex-end',
-  },
-
-  modalContainer: {
-    backgroundColor: '#FFFFFF',
-    borderTopLeftRadius: 25,
-    borderTopRightRadius: 25,
-    maxHeight: '90%',
-    paddingTop: 18,
-  },
-
-  modalHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingBottom: 18,
-  },
-
-  modalIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  modalTitleContainer: {
-    flex: 1,
-    marginLeft: 12,
-  },
-
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  modalSubtitle: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginTop: 3,
-  },
-
-  closeButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  modalScrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 30,
-  },
-
-  inputGroup: {
-    marginBottom: 18,
-  },
-
-  inputLabel: {
-    fontSize: 12,
-    fontWeight: '800',
-    color: '#162D50',
-    marginBottom: 7,
-  },
-
-  inputContainer: {
-    minHeight: 52,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 14,
-    backgroundColor: '#F8FAFC',
-  },
-
-  currencySymbol: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#162D50',
-    marginRight: 8,
-  },
-
-  modalInput: {
-    flex: 1,
-    fontSize: 14,
-    color: '#162D50',
-    paddingVertical: 12,
-  },
-
-  categoryHint: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginBottom: 9,
-  },
-
-  categoriesContainer: {
-    gap: 8,
-  },
-
-  categoryOption: {
-    minHeight: 52,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 10,
-    backgroundColor: '#FFFFFF',
-  },
-
-  categoryOptionSelected: {
-    borderColor: '#10B981',
-    backgroundColor: '#F0FDF4',
-  },
-
-  categoryOptionIcon: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  categoryOptionIconSelected: {
-    backgroundColor: '#10B981',
-  },
-
-  categoryOptionText: {
-    flex: 1,
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#162D50',
-    marginLeft: 10,
-  },
-
-  categoryOptionTextSelected: {
-    color: '#162D50',
-    fontWeight: '800',
-  },
-
-  noCategories: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 15,
-  },
-
-  noCategoriesText: {
-    fontSize: 11,
-    color: '#94A3B8',
-    marginLeft: 7,
-  },
-
-  saveButton: {
-    height: 52,
-    borderRadius: 14,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexDirection: 'row',
-    marginTop: 5,
-  },
-
-  saveButtonText: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginLeft: 7,
-  },
-
-  cancelButton: {
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 4,
-  },
-
-  cancelButtonText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#64748B',
-  },
+  saldoLinha: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
+  saldoRotulo: { fontSize: 13, color: '#64748B' },
+  saldoValor: { fontSize: 22, fontWeight: '800', color: '#162D50', marginVertical: 2 },
+  saldoBotao: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#E8EEF5' },
+  saldoBotaoTexto: { fontSize: 13, fontWeight: '700', color: '#162D50' },
+  abaDestaque: { borderWidth: 3, borderColor: '#10B981', borderRadius: 16 },
+  destaque: { borderWidth: 3, borderColor: '#10B981', borderRadius: 22, padding: 8, marginHorizontal: -8 },
 });
