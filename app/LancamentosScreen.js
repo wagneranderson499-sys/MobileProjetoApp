@@ -10,37 +10,24 @@ import ItemLancamento, { pedirExclusao } from '../components/ItemLancamento';
 import JanelaLancamento from '../components/JanelaLancamento';
 import { Opcoes } from '../components/Janela';
 import { corTema, estilosTema, useTema } from '../context/ThemeContext';
-import { usePeriodo } from '../context/PeriodoContext';
+import { nomeMes, usePeriodo } from '../context/PeriodoContext';
 import { useTransactions } from '../context/TransactionContext';
-import { ehReceita, resumoDoMes } from '../Services/financas';
+import { ehReceita, lerData, resumoDoMes, saldoAteOMes, situacaoDosLimites, somar } from '../Services/financas';
+import { criarPlanilha } from '../Services/planilha';
 
 const FILTROS = [{ valor: '', nome: 'Tudo' }, { valor: 'receita', nome: 'Receitas' }, { valor: 'despesa', nome: 'Despesas' }];
 const simplificar = (texto) => String(texto || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-
-function montarPlanilha(itens) {
-  const escapar = (valor) => {
-    let texto = String(valor ?? '');
-    // Evita que a planilha interprete o texto como fórmula
-    if (/^[=+@\t\r]/.test(texto) || /^-\D/.test(texto)) texto = `'${texto}`;
-    return `"${texto.replace(/"/g, '""')}"`;
-  };
-  const linhas = [['Data', 'Tipo', 'Descrição', 'Categoria', 'Valor (R$)'], ...[...itens].reverse().map((item) => [
-    item.data, ehReceita(item) ? 'Receita' : 'Despesa', item.descricao, item.categoria,
-    ((ehReceita(item) ? 1 : -1) * item.valor).toFixed(2).replace('.', ','),
-  ])];
-  return `\uFEFF${linhas.map((colunas) => colunas.map(escapar).join(';')).join('\r\n')}`;
-}
 
 export default function LancamentosScreen() {
   const { escuro } = useTema();
   const estilos = useMemo(() => estilosTema(base, escuro), [escuro]);
   const { periodo } = usePeriodo();
-  const { transacoes, removerTransacoes } = useTransactions();
+  const { transacoes, saldoInicial, limites, removerTransacoes } = useTransactions();
   const [busca, setBusca] = useState('');
   const [tipo, setTipo] = useState('');
   const [janela, setJanela] = useState(null);
 
-  const { itens } = resumoDoMes(transacoes, periodo);
+  const { itens, receitas, despesas } = resumoDoMes(transacoes, periodo);
   const procurado = simplificar(busca.trim());
   const visiveis = itens.filter((item) => (
     (!tipo || ehReceita(item) === (tipo === 'receita'))
@@ -48,10 +35,31 @@ export default function LancamentosScreen() {
 
   async function exportar() {
     try {
-      const arquivo = new File(Paths.cache, `financecontrol-${periodo}.csv`);
+      const nomes = [...new Set(itens.filter((item) => !ehReceita(item)).map((item) => item.categoria || 'Outros'))];
+      const bytes = criarPlanilha({
+        mes: nomeMes(periodo).toLowerCase(),
+        receitas,
+        despesas,
+        saldo: saldoAteOMes(transacoes, periodo, saldoInicial),
+        categorias: nomes
+          .map((nome) => ({ nome, valor: somar(itens.filter((item) => (item.categoria || 'Outros') === nome), 'despesa') }))
+          .filter(({ valor }) => valor > 0)
+          .sort((a, b) => b.valor - a.valor),
+        limites: situacaoDosLimites(itens, limites),
+        // A lista da tela vai do mais recente para o mais antigo
+        itens: [...itens].reverse().filter((item) => lerData(item.data)).map((item) => ({
+          data: lerData(item.data), receita: ehReceita(item), descricao: item.descricao,
+          categoria: item.categoria || (ehReceita(item) ? 'Outras receitas' : 'Outros'), valor: Number(item.valor) || 0,
+        })),
+      });
+      const arquivo = new File(Paths.cache, `financecontrol-${periodo}.xlsx`);
       arquivo.create({ overwrite: true });
-      await arquivo.write(montarPlanilha(itens));
-      await Sharing.shareAsync(arquivo.uri, { mimeType: 'text/csv', dialogTitle: 'Planilha do mês', UTI: 'public.comma-separated-values-text' });
+      await arquivo.write(bytes);
+      await Sharing.shareAsync(arquivo.uri, {
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        dialogTitle: 'Planilha do mês',
+        UTI: 'org.openxmlformats.spreadsheetml.sheet',
+      });
     } catch (falha) {
       console.error('Erro ao exportar planilha:', falha);
       Alert.alert('Erro', 'Não foi possível gerar a planilha.');
@@ -96,7 +104,7 @@ export default function LancamentosScreen() {
         ListFooterComponent={itens.length > 0 && (
           <TouchableOpacity style={estilos.exportar} onPress={exportar}>
             <Ionicons name="download-outline" size={19} color={corTema('#162D50', escuro)} />
-            <Text style={estilos.exportarTexto}>Baixar planilha do mês (CSV)</Text>
+            <Text style={estilos.exportarTexto}>Baixar no Excel</Text>
           </TouchableOpacity>
         )}
       />
