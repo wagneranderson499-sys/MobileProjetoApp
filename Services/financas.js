@@ -133,3 +133,28 @@ export function situacaoDosLimites(itens, limites) {
     })
     .sort((a, b) => b.uso - a.uso);
 }
+
+// ---------- Gráficos ----------
+export function valorCompacto(valor) {
+  const curto = (numero) => String(Math.round(numero * 10) / 10).replace('.', ',');
+  const tamanho = Math.abs(valor);
+  if (tamanho >= 1e6) return `${curto(valor / 1e6)} mi`;
+  if (tamanho >= 1e3) return `${curto(valor / 1e3)} mil`;
+  return String(Math.round(valor));
+}
+// Escolhe números redondos para as linhas do gráfico
+export function escalaDoGrafico(menor, maior) {
+  const faixa = Math.max(maior - menor, 4);
+  const potencia = 10 ** Math.floor(Math.log10(faixa / 4));
+  const passo = [1, 2, 2.5, 5, 10].map((n) => n * potencia).find((n) => n >= faixa / 4);
+  const minimo = Math.floor(menor / passo) * passo;
+  const maximo = Math.max(Math.ceil(maior / passo) * passo, minimo + passo);
+  const linhas = Array.from({ length: Math.round((maximo - minimo) / passo) + 1 }, (_, i) => minimo + i * passo);
+  return { linhas, minimo, maximo };
+}
+export function compararComAnterior(valor, anterior, nomeDoMes) {
+  if (!(anterior > 0)) return `Nada registrado em ${nomeDoMes}`;
+  const diferenca = valor - anterior;
+  if (Math.abs(diferenca) < 0.005) return `Igual a ${nomeDoMes}`;
+  return `${formatarMoeda(Math.abs(diferenca))} a ${diferenca > 0 ? 'mais' : 'menos'} que em ${nomeDoMes}`;
+}

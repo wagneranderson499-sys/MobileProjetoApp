@@ -1,153 +1,52 @@
-import { useTema, estilosTema } from '../context/ThemeContext';
 import React, { useMemo, useState } from 'react';
-import {
-  StyleSheet,
-  Text,
-  View,
-  ScrollView,
-  TouchableOpacity,
-  StatusBar,
-  Alert,
-} from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { useRouter } from 'expo-router';
-import { useTransactions } from '../context/TransactionContext';
+
+import BarraInferior, { ALTURA_BARRA } from '../components/BarraInferior';
+import Cartao from '../components/Cartao';
+import GraficoCategorias from '../components/GraficoCategorias';
+import GraficoMeses from '../components/GraficoMeses';
+import GraficoSaldo from '../components/GraficoSaldo';
+import { Opcoes } from '../components/Janela';
+import SeletorMes from '../components/SeletorMes';
 import { useCategorias } from '../context/CategoryContext';
 import { usePeriodo } from '../context/PeriodoContext';
-import SeletorMes from '../components/SeletorMes';
-import ComparacaoMeses from '../components/ComparacaoMeses';
-import { agruparCategorias, formatarMoeda, resumoDoMes, resumoDosMeses } from '../Services/financas';
+import { estilosTema, useTema } from '../context/ThemeContext';
+import { useTransactions } from '../context/TransactionContext';
 import { compartilharPdf } from '../Services/exportar';
+import {
+  agruparCategorias, ehReceita, formatarMoeda, mesCurto, resumoDoMes, resumoDosMeses, saldoAteOMes,
+} from '../Services/financas';
 
-const QUANTIDADE_SEGMENTOS = 144;
-const TAMANHO_GRAFICO = 180;
-const TAMANHO_SEGMENTO = 10;
-const RAIO_GRAFICO = 68;
+const PERIODOS = [3, 6, 12].map((valor) => ({ valor, nome: `${valor} meses` }));
 
-// =====================================================
-// GERAÇÃO DOS SEGMENTOS COLORIDOS DO GRÁFICO
-// =====================================================
-
-function criarSegmentosDonut(categorias, total) {
-  if (
-    !total ||
-    total <= 0 ||
-    categorias.length === 0
-  ) {
-    return Array.from(
-      { length: QUANTIDADE_SEGMENTOS },
-      (_, indice) => ({
-        indice,
-        cor: '#334A6B',
-      })
-    );
-  }
-
-  // Distribui os segmentos proporcionalmente aos gastos.
-  const distribuicao = categorias.map(
-    (categoria, indice) => {
-      const valorExato =
-        (categoria.total / total) *
-        QUANTIDADE_SEGMENTOS;
-
-      const quantidadeBase = Math.floor(valorExato);
-
-      return {
-        indice,
-        cor: categoria.cor,
-        quantidade: quantidadeBase,
-        resto: valorExato - quantidadeBase,
-      };
-    }
-  );
-
-  let quantidadeRestante =
-    QUANTIDADE_SEGMENTOS -
-    distribuicao.reduce(
-      (soma, item) => soma + item.quantidade,
-      0
-    );
-
-  // Distribui os segmentos restantes pelas maiores frações.
-  const porMaiorResto = [...distribuicao].sort(
-    (a, b) => b.resto - a.resto
-  );
-
-  for (let i = 0; i < quantidadeRestante; i += 1) {
-    porMaiorResto[
-      i % porMaiorResto.length
-    ].quantidade += 1;
-  }
-
-  // Tenta representar categorias com valores pequenos.
-  distribuicao.forEach((item) => {
-    if (item.quantidade === 0) {
-      const doador = distribuicao
-        .filter((outro) => outro.quantidade > 1)
-        .sort(
-          (a, b) => b.quantidade - a.quantidade
-        )[0];
-
-      if (doador) {
-        doador.quantidade -= 1;
-        item.quantidade = 1;
-      }
-    }
-  });
-
-  const segmentos = [];
-
-  distribuicao.forEach((item) => {
-    for (let i = 0; i < item.quantidade; i += 1) {
-      segmentos.push({
-        cor: item.cor,
-      });
-    }
-  });
-
-  // Mantém exatamente 144 segmentos.
-  while (segmentos.length < QUANTIDADE_SEGMENTOS) {
-    segmentos.push({
-      cor: categorias[categorias.length - 1].cor,
-    });
-  }
-
-  return segmentos
-    .slice(0, QUANTIDADE_SEGMENTOS)
-    .map((item, indice) => ({
-      ...item,
-      indice,
-    }));
-}
-
-// =====================================================
-// TELA DE GRÁFICOS
-// =====================================================
-
-export default function GraficosScreen() {
+export default function GraficoScreen() {
   const { escuro } = useTema();
-  const styles = React.useMemo(() => estilosTema(baseStyles, escuro), [escuro]);
+  const estilos = useMemo(() => estilosTema(base, escuro), [escuro]);
   const insets = useSafeAreaInsets();
-  const router = useRouter();
   const { periodo } = usePeriodo();
+  const { categorias } = useCategorias();
+  const { transacoes, saldoInicial, limites } = useTransactions();
+  const [quantidade, setQuantidade] = useState(6);
   const [exportando, setExportando] = useState(false);
 
-  const { transacoes, saldoInicial, limites } = useTransactions();
-  const { categorias } = useCategorias();
-  const [quantidade, setQuantidade] = useState(6);
-
-  const mes = useMemo(() => resumoDoMes(transacoes, periodo), [transacoes, periodo]);
+  const grupos = useMemo(
+    () => agruparCategorias(resumoDoMes(transacoes, periodo).itens, categorias),
+    [transacoes, periodo, categorias]
+  );
   const meses = useMemo(
-    () => resumoDosMeses(transacoes, periodo, quantidade),
-    [transacoes, periodo, quantidade]
+    () => resumoDosMeses(transacoes, periodo, quantidade)
+      .map((mes) => ({ ...mes, saldo: saldoAteOMes(transacoes, mes.chave, saldoInicial) })),
+    [transacoes, periodo, quantidade, saldoInicial]
   );
-  const totalDespesasGeral = mes.despesas;
-  const categoriasCalculadas = useMemo(
-    () => agruparCategorias(mes.itens, categorias)
-      .map((grupo) => ({ ...grupo, cor: grupo.cores[escuro ? 'escuro' : 'claro'] })),
-    [mes, categorias, escuro]
-  );
+  const itens = meses.flatMap((mes) => mes.itens);
+  const receitas = meses.reduce((total, mes) => total + mes.receitas, 0);
+  const despesas = meses.reduce((total, mes) => total + mes.despesas, 0);
+  // A média considera só os meses em que houve movimento
+  const comMovimento = meses.filter((mes) => mes.itens.length).length || 1;
+  const maior = itens.filter((item) => !ehReceita(item)).sort((a, b) => b.valor - a.valor)[0];
+  const ranking = agruparCategorias(itens, categorias);
 
   async function exportarPdf() {
     if (exportando) return;
@@ -162,860 +61,101 @@ export default function GraficosScreen() {
     }
   }
 
-  // ===================================================
-  // SEGMENTOS DO GRÁFICO CIRCULAR
-  // ===================================================
-
-  const segmentosDonut = useMemo(
-    () =>
-      // O cartão do gráfico é escuro nos dois temas
-      criarSegmentosDonut(
-        categoriasCalculadas.map((grupo) => ({ ...grupo, cor: grupo.cores.escuro })),
-        totalDespesasGeral
-      ),
-    [categoriasCalculadas, totalDespesasGeral]
-  );
-
-  // ===================================================
-  // INTERFACE
-  // ===================================================
-
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar
-        barStyle={escuro ? 'light-content' : 'dark-content'}
-        backgroundColor="#F8FAFC"
-      />
-
-      {/* CABEÇALHO */}
-      <View style={styles.header}>
-        <View style={styles.headerLeft}>
-          <View style={styles.headerIcon}>
-            <Ionicons
-              name="stats-chart"
-              size={21}
-              color={escuro ? '#DCE7F5' : '#162D50'}
-            />
-          </View>
-
-          <View>
-            <Text style={styles.headerTitle}>
-              Gráficos
-            </Text>
-
-            <Text style={styles.headerSub}>
-              Gastos, meses e relatórios
-            </Text>
-          </View>
-        </View>
+    <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle={escuro ? 'light-content' : 'dark-content'} backgroundColor={escuro ? '#101827' : '#F8FAFC'} />
+      <View style={estilos.cabecalho}>
+        <Text style={estilos.titulo} accessibilityRole="header">Gráficos</Text>
+        <TouchableOpacity style={estilos.pdf} onPress={exportarPdf} disabled={exportando} accessibilityLabel="Relatório em PDF">
+          {exportando
+            ? <ActivityIndicator size="small" color="#FFFFFF" />
+            : <Ionicons name="document-text-outline" size={18} color="#FFFFFF" />}
+          <Text style={estilos.pdfTexto}>PDF</Text>
+        </TouchableOpacity>
       </View>
 
-      <ScrollView
-        contentContainerStyle={styles.container}
-        showsVerticalScrollIndicator={false}
-      >
+      <ScrollView showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: ALTURA_BARRA + insets.bottom + 20 }}>
         <SeletorMes />
-        {/* GRÁFICO CIRCULAR */}
-        <View style={styles.whiteCard}>
-          <View style={styles.cardHeader}>
-            <View>
-              <Text style={styles.cardLabel}>
-                GASTOS POR CATEGORIA
-              </Text>
+        <Cartao titulo="Despesas do mês"><GraficoCategorias grupos={grupos} detalhado /></Cartao>
 
-              <Text style={styles.totalAmount}>
-                {formatarMoeda(totalDespesasGeral)}
-              </Text>
-            </View>
-
-            <View style={styles.cardHeaderIcon}>
-              <Ionicons
-                name="pie-chart-outline"
-                size={21}
-                color={escuro ? '#DCE7F5' : '#162D50'}
-              />
-            </View>
-          </View>
-
-          {/* ANEL COLORIDO */}
-          <View style={styles.donutWrapper}>
-            <View style={styles.donutChart}>
-              {segmentosDonut.map((segmento) => {
-                const angulo =
-                  (segmento.indice /
-                    QUANTIDADE_SEGMENTOS) *
-                    Math.PI *
-                    2 -
-                  Math.PI / 2;
-
-                const centro = TAMANHO_GRAFICO / 2;
-
-                const x =
-                  centro +
-                  Math.cos(angulo) * RAIO_GRAFICO -
-                  TAMANHO_SEGMENTO / 2;
-
-                const y =
-                  centro +
-                  Math.sin(angulo) * RAIO_GRAFICO -
-                  TAMANHO_SEGMENTO / 2;
-
-                return (
-                  <View
-                    key={segmento.indice}
-                    style={[
-                      styles.donutSegment,
-                      {
-                        backgroundColor: segmento.cor,
-                        left: x,
-                        top: y,
-                      },
-                    ]}
-                  />
-                );
-              })}
-
-              {/* CENTRO DO GRÁFICO */}
-              <View style={styles.donutInnerCircle}>
-                <Text
-                  style={styles.donutCenterValue}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                >
-                  {formatarMoeda(totalDespesasGeral)}
-                </Text>
-
-                <Text style={styles.donutCenterLabel}>
-                  Total gasto
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* LEGENDA */}
-          <View style={styles.legendContainer}>
-            {categoriasCalculadas.length === 0 ? (
-              <View style={styles.emptyLegend}>
-                <Ionicons
-                  name="pie-chart-outline"
-                  size={20}
-                  color="#94A3B8"
-                />
-
-                <Text style={styles.emptyText}>
-                  Nenhuma despesa categorizada ainda.
-                </Text>
-              </View>
-            ) : (
-              categoriasCalculadas.map((item) => (
-                <View
-                  key={item.nome}
-                  style={styles.legendItem}
-                >
-                  <View
-                    style={[
-                      styles.legendDot,
-                      { backgroundColor: item.cores.escuro },
-                    ]}
-                  />
-
-                  <Text style={styles.legendText}>
-                    {item.nome}
-                  </Text>
-
-                  <Text style={styles.legendPercent}>
-                    {item.porcentagem}%
-                  </Text>
-                </View>
-              ))
-            )}
-          </View>
+        <View style={{ marginTop: 6, marginBottom: 14 }}>
+          <Text style={estilos.secao}>Comparação entre os meses</Text>
+          <Opcoes rotulo="Período" opcoes={PERIODOS} valor={quantidade} aoEscolher={setQuantidade} />
         </View>
 
-        <ComparacaoMeses
-          meses={meses}
-          quantidade={quantidade}
-          aoMudar={setQuantidade}
-          transacoes={transacoes}
-          saldoInicial={saldoInicial}
-        />
-
-        {/* TÍTULO DO DETALHAMENTO */}
-        <View style={styles.sectionHeader}>
-          <View>
-            <Text style={styles.sectionTitle}>
-              Detalhamento dos gastos
-            </Text>
-
-            <Text style={styles.sectionSub}>
-              Categorias do maior para o menor gasto
-            </Text>
-          </View>
-
-          <View style={styles.sectionIcon}>
-            <Ionicons
-              name="bar-chart-outline"
-              size={19}
-              color={escuro ? '#DCE7F5' : '#162D50'}
-            />
-          </View>
-        </View>
-
-        {/* DETALHAMENTO POR CATEGORIA */}
-        <View style={styles.infographicContainer}>
-          {categoriasCalculadas.length === 0 ? (
-            <View style={styles.emptyCard}>
-              <View style={styles.emptyCardIcon}>
-                <Ionicons
-                  name="analytics-outline"
-                  size={25}
-                  color="#94A3B8"
-                />
-              </View>
-
-              <Text style={styles.emptyCardTitle}>
-                Ainda não há dados
-              </Text>
-
-              <Text style={styles.emptyCardText}>
-                Adicione despesas no Início para ver seus gráficos.
-              </Text>
+        <View style={estilos.quadros}>
+          {[
+            ['Receitas', receitas, `Média de ${formatarMoeda(receitas / comMovimento)}`],
+            ['Despesas', despesas, `Média de ${formatarMoeda(despesas / comMovimento)}`],
+            ['Resultado', receitas - despesas, receitas > despesas
+              ? `Você guardou ${Math.round(((receitas - despesas) / receitas) * 100)}% do que recebeu` : 'Receitas menos despesas'],
+            ['Maior despesa', maior?.valor || 0, maior ? `${maior.descricao}, ${mesCurto(maior.data.slice(6) + '-' + maior.data.slice(3, 5)).completo}` : 'Nenhuma no período'],
+          ].map(([nome, valor, nota]) => (
+            <View key={nome} style={estilos.quadro}>
+              <Text style={estilos.suave}>{nome}</Text>
+              <Text style={[estilos.valor, valor <= -0.005 && { color: '#EF4444' }]} numberOfLines={1} adjustsFontSizeToFit>{formatarMoeda(valor)}</Text>
+              <Text style={estilos.nota} numberOfLines={2}>{nota}</Text>
             </View>
-          ) : (
-            categoriasCalculadas.map((categoria) => (
-              <View
-                key={categoria.nome}
-                style={styles.infographicCard}
-              >
-                {/* CABEÇALHO DA CATEGORIA */}
-                <View style={styles.infoCardHeader}>
-                  <View style={styles.infoCardHeaderLeft}>
-                    <View
-                      style={[
-                        styles.infoIconBg,
-                        {
-                          backgroundColor: categoria.cor,
-                        },
-                      ]}
-                    >
-                      <Ionicons
-                        name={categoria.icone}
-                        size={18}
-                        color="#FFFFFF"
-                      />
-                    </View>
-
-                    <View style={styles.infoCategoryContent}>
-                      <Text style={styles.infoCategoryName}>
-                        {categoria.nome}
-                      </Text>
-
-                      <Text style={styles.infoCategoryCount}>
-                        {categoria.itens.length} lançamento(s)
-                      </Text>
-                    </View>
-                  </View>
-
-                  <View style={styles.infoCardHeaderRight}>
-                    <Text style={styles.infoCategoryTotal}>
-                      {formatarMoeda(categoria.total)}
-                    </Text>
-
-                    <View
-                      style={[
-                        styles.infoBadge,
-                        {
-                          backgroundColor: `${categoria.cor}22`,
-                        },
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.infoBadgeText,
-                          { color: categoria.cor },
-                        ]}
-                      >
-                        {categoria.porcentagem}%
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {/* BARRA COLORIDA */}
-                <View style={styles.infoBarBackground}>
-                  <View
-                    style={[
-                      styles.infoBarFill,
-                      {
-                        width: `${Math.min(
-                          categoria.porcentagem,
-                          100
-                        )}%`,
-                        backgroundColor: categoria.cor,
-                      },
-                    ]}
-                  />
-                </View>
-
-                {/* LANÇAMENTOS */}
-                <View style={styles.infoItemsList}>
-                  {categoria.itens.map((item, indice) => (
-                    <View
-                      key={
-                        item.id ??
-                        item._id ??
-                        `${item.descricao ?? item.titulo ?? categoria.nome}-${indice}`
-                      }
-                      style={styles.infoItemRow}
-                    >
-                      <View style={styles.infoItemBullet}>
-                        <View
-                          style={[
-                            styles.bulletDot,
-                            {
-                              backgroundColor: categoria.cor,
-                            },
-                          ]}
-                        />
-
-                        <Text
-                          style={styles.infoItemTitle}
-                          numberOfLines={1}
-                        >
-                          {item.descricao ??
-                            item.titulo ??
-                            item.nome ??
-                            'Despesa'}
-                        </Text>
-                      </View>
-
-                      <Text style={styles.infoItemValue}>
-                        {formatarMoeda(item.valor)}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              </View>
-            ))
-          )}
+          ))}
         </View>
-        <TouchableOpacity onPress={exportarPdf} disabled={exportando} style={{backgroundColor:'#162D50',borderRadius:14,padding:17,marginTop:18,marginBottom:22,flexDirection:'row',alignItems:'center',justifyContent:'center',gap:10}}><Ionicons name="document-text-outline" size={20} color="#FFFFFF"/><Text style={{color:'#FFFFFF',fontWeight:'700',fontSize:15}}>{exportando?'Gerando PDF...':'Exportar relatório em PDF'}</Text></TouchableOpacity>
+
+        <Cartao titulo="Receitas e despesas"><GraficoMeses meses={meses} /></Cartao>
+        <Cartao titulo="Evolução do saldo"><GraficoSaldo pontos={meses} /></Cartao>
+
+        <Cartao titulo="Onde você mais gastou">
+          {!ranking.length && <Text style={estilos.suave}>Nenhuma despesa no período.</Text>}
+          {ranking.map((grupo) => (
+            <View key={grupo.nome} style={{ marginBottom: 13 }}>
+              <View style={estilos.linha}>
+                <Text style={estilos.nome} numberOfLines={1}>{grupo.nome}</Text>
+                <Text style={estilos.nome}>{formatarMoeda(grupo.total)}</Text>
+              </View>
+              <View style={estilos.barra}>
+                <View style={{ height: 8, borderRadius: 4, width: `${(grupo.total / ranking[0].total) * 100}%`, backgroundColor: grupo.cores[escuro ? 'escuro' : 'claro'] }} />
+              </View>
+            </View>
+          ))}
+        </Cartao>
+
+        <Cartao titulo="Mês a mês">
+          <View style={estilos.tabela}>
+            <Text style={[estilos.coluna, estilos.primeira]}>Mês</Text>
+            <Text style={estilos.coluna}>Resultado</Text>
+            <Text style={estilos.coluna}>Saldo no fim</Text>
+          </View>
+          {[...meses].reverse().map((mes) => (
+            <View key={mes.chave} style={[estilos.tabela, estilos.borda]}>
+              <Text style={[estilos.celula, estilos.primeira]}>{mesCurto(mes.chave).completo}</Text>
+              <Text style={[estilos.celula, mes.resultado <= -0.005 && { color: '#EF4444' }]}>{formatarMoeda(mes.resultado)}</Text>
+              <Text style={estilos.celula}>{formatarMoeda(mes.saldo)}</Text>
+            </View>
+          ))}
+        </Cartao>
       </ScrollView>
-
-      {/* BARRA INFERIOR */}
-      <View style={[styles.tabBar, { height: 72 + insets.bottom, paddingBottom: 5 + insets.bottom }]}>
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/DashboardScreen')
-          }
-        >
-          <Ionicons
-            name="home-outline"
-            size={22}
-            color="#94A3B8"
-          />
-
-          <Text style={styles.tabLabelInactive}>
-            Início
-          </Text>
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/GraficoScreen')
-          }
-        >
-          <View style={styles.activeIconContainer}>
-            <Ionicons
-              name="stats-chart"
-              size={21}
-              color={escuro ? '#DCE7F5' : '#162D50'}
-            />
-          </View>
-
-          <Text style={styles.tabLabelActive}>
-            Gráficos
-          </Text>
-
-          <View style={styles.activeIndicator} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/ConfiguracaoScreen')
-          }
-        >
-          <Ionicons
-            name="settings-outline"
-            size={22}
-            color="#94A3B8"
-          />
-
-          <Text style={styles.tabLabelInactive}>
-            Configuração
-          </Text>
-        </TouchableOpacity>
-      </View>
+      <BarraInferior ativa="Gráficos" />
     </SafeAreaView>
   );
 }
 
-// =====================================================
-// ESTILOS
-// =====================================================
-
-const baseStyles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#F8FAFC',
-  },
-
-  header: {
-    backgroundColor: '#F8FAFC',
-    paddingHorizontal: 20,
-    paddingTop: 8,
-    paddingBottom: 16,
-  },
-
-  headerLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-
-  headerIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-
-  headerTitle: {
-    fontSize: 21,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  headerSub: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 3,
-  },
-
-  container: {
-    paddingHorizontal: 20,
-    paddingBottom: 105,
-  },
-
-  whiteCard: {
-    backgroundColor: '#162D50',
-    borderRadius: 22,
-    padding: 20,
-    width: '100%',
-    marginBottom: 24,
-    borderWidth: 1,
-    borderColor: '#233D62',
-    shadowColor: '#162D50',
-    shadowOffset: { width: 0, height: 5 },
-    shadowOpacity: 0.16,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-
-  cardLabel: {
-    fontSize: 10,
-    color: '#CBD5E1',
-    fontWeight: '700',
-    letterSpacing: 0.7,
-  },
-
-  totalAmount: {
-    fontSize: 27,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 4,
-  },
-
-  cardHeaderIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  donutWrapper: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginVertical: 24,
-  },
-
-  donutChart: {
-    width: TAMANHO_GRAFICO,
-    height: TAMANHO_GRAFICO,
-    borderRadius: TAMANHO_GRAFICO / 2,
-    justifyContent: 'center',
-    alignItems: 'center',
-    position: 'relative',
-  },
-
-  donutSegment: {
-    position: 'absolute',
-    width: TAMANHO_SEGMENTO,
-    height: TAMANHO_SEGMENTO,
-    borderRadius: TAMANHO_SEGMENTO / 2,
-  },
-
-  donutInnerCircle: {
-    width: 120,
-    height: 120,
-    borderRadius: 60,
-    backgroundColor: '#FFFFFF',
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    paddingHorizontal: 8,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.08,
-    shadowRadius: 5,
-    elevation: 2,
-    zIndex: 10,
-  },
-
-  donutCenterValue: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#162D50',
-    textAlign: 'center',
-  },
-
-  donutCenterLabel: {
-    fontSize: 10,
-    color: '#64748B',
-    marginTop: 3,
-    fontWeight: '600',
-  },
-
-  legendContainer: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 9,
-    justifyContent: 'center',
-    paddingTop: 15,
-    borderTopWidth: 1,
-    borderTopColor: '#334A6B',
-  },
-
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#233D62',
-    borderRadius: 10,
-    paddingHorizontal: 9,
-    paddingVertical: 7,
-  },
-
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    marginRight: 6,
-  },
-
-  legendText: {
-    fontSize: 11,
-    color: '#CBD5E1',
-    fontWeight: '600',
-    marginRight: 4,
-  },
-
-  legendPercent: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-
-  emptyLegend: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    width: '100%',
-    paddingTop: 8,
-  },
-
-  emptyText: {
-    fontSize: 12,
-    color: '#CBD5E1',
-    textAlign: 'center',
-    marginLeft: 7,
-  },
-
-  sectionHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 13,
-  },
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  sectionSub: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 3,
-  },
-
-  sectionIcon: {
-    width: 39,
-    height: 39,
-    borderRadius: 12,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  infographicContainer: {
-    gap: 13,
-  },
-
-  infographicCard: {
-    backgroundColor: '#162D50',
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    borderColor: '#233D62',
-    shadowColor: '#162D50',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.14,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-
-  infoCardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-
-  infoCardHeaderLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    minWidth: 0,
-  },
-
-  infoIconBg: {
-    width: 39,
-    height: 39,
-    borderRadius: 13,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 10,
-  },
-
-  infoCategoryContent: {
-    flex: 1,
-    minWidth: 0,
-  },
-
-  infoCategoryName: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-
-  infoCategoryCount: {
-    fontSize: 10,
-    color: '#C9D4E2',
-    marginTop: 3,
-  },
-
-  infoCardHeaderRight: {
-    alignItems: 'flex-end',
-    marginLeft: 10,
-  },
-
-  infoCategoryTotal: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: '#FFFFFF',
-  },
-
-  infoBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-    marginTop: 4,
-  },
-
-  infoBadgeText: {
-    fontSize: 10,
-    fontWeight: '800',
-  },
-
-  infoBarBackground: {
-    height: 7,
-    backgroundColor: '#334A6B',
-    borderRadius: 4,
-    marginVertical: 13,
-    overflow: 'hidden',
-  },
-
-  infoBarFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-
-  infoItemsList: {
-    gap: 8,
-    paddingTop: 3,
-  },
-
-  infoItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    minHeight: 25,
-  },
-
-  infoItemBullet: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    minWidth: 0,
-    marginRight: 10,
-  },
-
-  bulletDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 8,
-  },
-
-  infoItemTitle: {
-    fontSize: 12,
-    color: '#C9D4E2',
-    flex: 1,
-  },
-
-  infoItemValue: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-
-  emptyCard: {
-    backgroundColor: '#FFFFFF',
-    padding: 25,
-    borderRadius: 18,
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-  },
-
-  emptyCardIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 17,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-
-  emptyCardTitle: {
-    color: '#162D50',
-    fontSize: 14,
-    fontWeight: '800',
-    marginBottom: 5,
-  },
-
-  emptyCardText: {
-    color: '#64748B',
-    fontSize: 11,
-    textAlign: 'center',
-    lineHeight: 17,
-  },
-
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 72,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    paddingBottom: 5,
-    paddingTop: 5,
-    shadowColor: '#162D50',
-    shadowOffset: { width: 0, height: -3 },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    height: '100%',
-  },
-
-  activeIconContainer: {
-    width: 38,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  tabLabelInactive: {
-    fontSize: 10,
-    color: '#94A3B8',
-    fontWeight: '600',
-    marginTop: 4,
-  },
-
-  tabLabelActive: {
-    fontSize: 10,
-    color: '#162D50',
-    fontWeight: '800',
-    marginTop: 4,
-  },
-
-  activeIndicator: {
-    position: 'absolute',
-    bottom: 0,
-    width: 25,
-    height: 3,
-    backgroundColor: '#10B981',
-    borderRadius: 3,
-  },
+const base = StyleSheet.create({
+  tela: { flex: 1, backgroundColor: '#F8FAFC' },
+  cabecalho: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
+  titulo: { fontSize: 23, fontWeight: '800', color: '#162D50' },
+  pdf: { minHeight: 44, flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 16, borderRadius: 14, backgroundColor: '#162D50' },
+  pdfTexto: { fontSize: 14, fontWeight: '800', color: '#FFFFFF' },
+  secao: { fontSize: 18, fontWeight: '800', color: '#162D50', marginBottom: 12 },
+  suave: { fontSize: 13, color: '#64748B' },
+  quadros: { flexDirection: 'row', flexWrap: 'wrap', gap: 12, marginBottom: 16 },
+  quadro: { flexBasis: '45%', flexGrow: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 18, padding: 15 },
+  valor: { fontSize: 18, fontWeight: '800', color: '#162D50', marginTop: 4 },
+  nota: { fontSize: 12, lineHeight: 17, color: '#64748B', marginTop: 4 },
+  linha: { flexDirection: 'row', justifyContent: 'space-between', gap: 12 },
+  nome: { flexShrink: 1, fontSize: 13, fontWeight: '700', color: '#162D50' },
+  barra: { height: 8, borderRadius: 4, backgroundColor: '#E8EEF5', marginTop: 7, overflow: 'hidden' },
+  tabela: { flexDirection: 'row', paddingVertical: 10 },
+  borda: { borderTopWidth: 1, borderTopColor: '#E2E8F0' },
+  coluna: { flex: 1, fontSize: 12, color: '#64748B', textAlign: 'right' },
+  celula: { flex: 1, fontSize: 13, fontWeight: '600', color: '#162D50', textAlign: 'right' },
+  primeira: { flex: 0.6, textAlign: 'left' },
 });

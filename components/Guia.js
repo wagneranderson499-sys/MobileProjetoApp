@@ -16,8 +16,8 @@ export default function Guia({ passo, distancia, aoAvancar, aoPular }) {
       </Text>
       <Text style={estilos.texto}>
         {segundo
-          ? 'Use os dois botões destacados. Pode ser algo simples, como o mercado de hoje.'
-          : 'Em Gráficos você vê os gastos por categoria, a comparação entre os meses e o relatório em PDF.'}
+          ? 'Use os botões destacados. Pode ser algo simples, como o mercado de hoje.'
+          : 'Em Gráficos você vê os gastos por categoria, a evolução do saldo e o relatório em PDF.'}
       </Text>
       <View style={estilos.botoes}>
         <Botao texto={segundo ? 'Pular o guia' : 'Concluir'} aoTocar={aoPular} secundario />

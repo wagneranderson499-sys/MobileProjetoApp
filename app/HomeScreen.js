@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import { entrarNaDemonstracao } from '../Services/demonstracao';
 import React from 'react';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -14,6 +15,11 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 
 export default function HomeScreen() {
+  const verDemonstracao = async () => {
+    await entrarNaDemonstracao();
+    router.replace('/DashboardScreen');
+  };
+
   const router = useRouter();
 
   return (
@@ -72,7 +78,7 @@ export default function HomeScreen() {
             <View style={styles.heroStatus}>
               <View style={styles.statusDot} />
               <Text style={styles.statusText}>
-                Controle simples e inteligente
+                PDF, Excel, Word e imagem para compartilhar
               </Text>
             </View>
           </View>
@@ -106,12 +112,12 @@ export default function HomeScreen() {
 
             <View style={styles.featureTextContainer}>
               <Text style={styles.featureTitle}>
-                Dashboard inteligente
+                Painel do mês
               </Text>
 
               <Text style={styles.featureSub}>
-                Visualize seus principais indicadores financeiros
-                de forma rápida.
+                Saldo, gráficos e limites por categoria em uma tela
+                só.
               </Text>
             </View>
           </View>
@@ -133,12 +139,11 @@ export default function HomeScreen() {
 
             <View style={styles.featureTextContainer}>
               <Text style={styles.featureTitle}>
-                Lançamentos rápidos
+                No site e no celular
               </Text>
 
               <Text style={styles.featureSub}>
-                Cadastre suas receitas e despesas com poucos
-                toques.
+                O que você lança em um aparece no outro.
               </Text>
             </View>
           </View>
@@ -195,6 +200,15 @@ export default function HomeScreen() {
           >
             <Text style={styles.secondaryButtonText}>
               Criar nova conta
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={{ minHeight: 48, alignItems: 'center', justifyContent: 'center' }}
+            onPress={verDemonstracao}
+          >
+            <Text style={[styles.secondaryButtonText, { color: '#10B981' }]}>
+              Ver demonstração
             </Text>
           </TouchableOpacity>
         </View>

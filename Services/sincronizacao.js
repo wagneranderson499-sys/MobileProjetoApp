@@ -8,6 +8,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 const ENDERECO = 'https://financecontrol-5bg3.onrender.com/api/dados/sincronizar';
 const ITENS_POR_ENVIO = 500;
 const NOVA_TENTATIVA = 30000;
+export const ID_DEMONSTRACAO = 'demonstracao';
 
 export const CATEGORIAS_PADRAO = [
   { id: '1', nome: 'Alimentação', icone: 'fast-food-outline' },
@@ -45,6 +46,12 @@ function naFila(tarefa) {
   const resultado = fila.then(tarefa);
   fila = resultado.catch(() => {});
   return resultado;
+}
+
+// Troca de uma vez os dados guardados de uma conta
+export function gravarConta(id, dados) {
+  return naFila(() => Promise.all(
+    Object.entries(dados).map(([nome, valor]) => gravar(chaves(id)[nome], valor))));
 }
 
 // ---------- Conta ----------
@@ -298,7 +305,7 @@ let novaTentativa = null;
 
 async function enviarEBuscar() {
   const { id, token } = await contaAtual();
-  if (!id) return;
+  if (!id || id === ID_DEMONSTRACAO) return;
   if (!token) {
     // Sessões abertas antes de existir o token precisam de um novo login
     avisar({ id, situacao: 'entrar' });

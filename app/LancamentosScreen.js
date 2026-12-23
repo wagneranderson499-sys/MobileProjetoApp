@@ -48,7 +48,7 @@ export default function LancamentosScreen() {
         data={visiveis}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
-        contentContainerStyle={{ paddingHorizontal: 20, paddingBottom: 30 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 30 }}
         ListHeaderComponent={(
           <View style={{ marginBottom: 8 }}>
             <SeletorMes />
@@ -81,13 +81,13 @@ export default function LancamentosScreen() {
 }
 
 const base = StyleSheet.create({
-  tela: { flex: 1, backgroundColor: '#FFFFFF' },
+  tela: { flex: 1, backgroundColor: '#F8FAFC' },
   cabecalho: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingVertical: 12, gap: 10 },
   voltar: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#E8EEF5', alignItems: 'center', justifyContent: 'center' },
   titulo: { flex: 1, fontSize: 19, fontWeight: '800', color: '#162D50' },
   busca: {
     minHeight: 48, borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 14, paddingHorizontal: 14, marginBottom: 12,
-    fontSize: 14, color: '#162D50', backgroundColor: '#F8FAFC',
+    fontSize: 14, color: '#162D50', backgroundColor: '#FFFFFF',
   },
   vazio: { fontSize: 14, color: '#64748B', textAlign: 'center', paddingVertical: 40 },
   exportar: {

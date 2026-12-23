@@ -10,7 +10,6 @@ import {
   StatusBar,
   Switch,
   Alert,
-  Image,
   Modal,
   TextInput,
   FlatList,
@@ -20,19 +19,21 @@ import {
   Keyboard,
 } from 'react-native';
 
-import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useCategorias } from '../context/CategoryContext';
+import Avatar from '../components/Avatar';
+import BarraInferior from '../components/BarraInferior';
 import api from '../Services/api';
+import { ID_DEMONSTRACAO } from '../Services/sincronizacao';
 import * as Notifications from 'expo-notifications';
 import * as ImagePicker from 'expo-image-picker';
 
 export default function ConfiguracaoScreen() {
   const { escuro, modo, alterarModo } = useTema();
   const styles = React.useMemo(() => estilosTema(baseStyles, escuro), [escuro]);
-  const insets = useSafeAreaInsets();
   const [notificacoes, setNotificacoes] = useState(false);
   const [salvandoNotificacoes, setSalvandoNotificacoes] = useState(false);
 
@@ -50,6 +51,9 @@ export default function ConfiguracaoScreen() {
   const [senhaAtual, setSenhaAtual] = useState('');
   const [novaSenha, setNovaSenha] = useState('');
   const [confirmarSenha, setConfirmarSenha] = useState('');
+
+  // A demonstração não tem conta no servidor
+  const demonstracao = usuario?.id === ID_DEMONSTRACAO;
 
   // Contexto Global de Categorias
   const {
@@ -92,6 +96,10 @@ export default function ConfiguracaoScreen() {
   );
 
   // Foto armazenada localmente por conta, sem alterar a foto de outros usuários.
+  const removerFoto = async () => {
+    await AsyncStorage.removeItem(`@foto_perfil_user_${usuario.id}`);
+    setFotoPerfil(null);
+  };
   const handleEscolherFoto = async () => {
     if (usuario?.id == null) {
       Alert.alert('Atenção', 'Entre na sua conta para adicionar uma foto.');
@@ -304,7 +312,12 @@ export default function ConfiguracaoScreen() {
 
   // Adicionar Categoria
   const handleAdicionar = () => {
-    if (!novaCategoria.trim()) {
+    const nome = novaCategoria.trim();
+    if (categorias.some((outra) => outra.nome.toLowerCase() === nome.toLowerCase())) {
+      Alert.alert('Atenção', 'Essa categoria já existe.');
+      return;
+    }
+    if (!nome) {
       Alert.alert(
         'Atenção',
         'Digite o nome da categoria.'
@@ -405,12 +418,7 @@ export default function ConfiguracaoScreen() {
         {/* CARD PERFIL */}
         <View style={styles.profileCard}>
           <TouchableOpacity onPress={handleEscolherFoto} accessibilityLabel="Alterar foto de perfil">
-            <Image
-              source={{
-                uri: fotoPerfil || `https://avatar.iran.liara.run/public/username?username=${encodeURIComponent(usuario?.nome || 'User')}`,
-              }}
-              style={styles.avatar}
-            />
+            <Avatar nome={usuario?.nome} foto={fotoPerfil} tamanho={56} />
             <View style={styles.avatarCamera}>
               <Ionicons name="camera" size={12} color="#FFFFFF" />
             </View>
@@ -426,6 +434,7 @@ export default function ConfiguracaoScreen() {
             </Text>
           </View>
 
+          {!demonstracao && (
           <TouchableOpacity
             style={styles.editButton}
             onPress={() =>
@@ -438,6 +447,7 @@ export default function ConfiguracaoScreen() {
               color={escuro ? '#DCE7F5' : '#162D50'}
             />
           </TouchableOpacity>
+          )}
         </View>
 
         {/* GERENCIAMENTO */}
@@ -479,6 +489,7 @@ export default function ConfiguracaoScreen() {
             />
           </TouchableOpacity>
 
+          {!demonstracao && (<>
           <View style={styles.divider} />
 
           <TouchableOpacity
@@ -513,6 +524,7 @@ export default function ConfiguracaoScreen() {
               color="#94A3B8"
             />
           </TouchableOpacity>
+          </>)}
 
           <View style={styles.divider} />
 
@@ -690,6 +702,11 @@ export default function ConfiguracaoScreen() {
                   <Ionicons name="camera-outline" size={19} color={escuro ? '#DCE7F5' : '#162D50'} />
                   <Text style={styles.photoButtonText}>Escolher foto da galeria</Text>
                 </TouchableOpacity>
+                {fotoPerfil && (
+                  <TouchableOpacity onPress={removerFoto} style={{ minHeight: 44, justifyContent: 'center', alignItems: 'center' }}>
+                    <Text style={{ color: '#EF4444', fontWeight: '700' }}>Remover foto</Text>
+                  </TouchableOpacity>
+                )}
 
                 <Text style={styles.fieldLabel}>
                   Nome
@@ -989,69 +1006,7 @@ export default function ConfiguracaoScreen() {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* TAB BAR */}
-      <View style={[styles.tabBar, { height: 72 + insets.bottom, paddingBottom: 5 + insets.bottom }]}>
-        {/* INÍCIO */}
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/DashboardScreen')
-          }
-        >
-          <Ionicons
-            name="home-outline"
-            size={22}
-            color="#94A3B8"
-          />
-
-          <Text style={styles.tabLabelInactive}>
-            Início
-          </Text>
-        </TouchableOpacity>
-
-        {/* GRÁFICOS */}
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/GraficoScreen')
-          }
-        >
-          <Ionicons
-            name="stats-chart"
-            size={21}
-            color="#94A3B8"
-          />
-
-          <Text style={styles.tabLabelInactive}>
-            Gráficos
-          </Text>
-        </TouchableOpacity>
-
-        {/* CONFIGURAÇÃO - ATIVO */}
-        <TouchableOpacity
-          style={styles.tabItem}
-          activeOpacity={0.7}
-          onPress={() =>
-            router.replace('/ConfiguracaoScreen')
-          }
-        >
-          <View style={styles.activeIconContainer}>
-            <Ionicons
-              name="settings"
-              size={21}
-              color={escuro ? '#DCE7F5' : '#162D50'}
-            />
-          </View>
-
-          <Text style={styles.tabLabelActive}>
-            Configuração
-          </Text>
-
-          <View style={styles.activeIndicator} />
-        </TouchableOpacity>
-      </View>
+      <BarraInferior ativa="Configuração" />
     </SafeAreaView>
   );
 }
@@ -1093,7 +1048,7 @@ const baseStyles = StyleSheet.create({
   },
 
   headerSub: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#64748B',
     marginTop: 3,
   },
@@ -1124,11 +1079,6 @@ const baseStyles = StyleSheet.create({
     elevation: 2,
   },
 
-  avatar: {
-    width: 52,
-    height: 52,
-    borderRadius: 16,
-  },
   avatarCamera: {
     position: 'absolute',
     bottom: -3,
@@ -1164,7 +1114,7 @@ const baseStyles = StyleSheet.create({
   },
 
   userEmail: {
-    fontSize: 11,
+    fontSize: 12,
     color: '#64748B',
     marginTop: 4,
   },
@@ -1235,8 +1185,8 @@ const baseStyles = StyleSheet.create({
   },
 
   optionSubtext: {
-    fontSize: 10,
-    color: '#94A3B8',
+    fontSize: 12,
+    color: '#64748B',
     marginTop: 3,
   },
 
@@ -1453,68 +1403,9 @@ const baseStyles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  // TAB BAR
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 72,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    paddingBottom: 5,
-    paddingTop: 5,
-    shadowColor: '#162D50',
-    shadowOffset: {
-      width: 0,
-      height: -3,
-    },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 8,
-    zIndex: 100,
-  },
 
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    height: '100%',
-  },
 
-  activeIconContainer: {
-    width: 38,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
 
-  tabLabelInactive: {
-    fontSize: 10,
-    color: '#94A3B8',
-    fontWeight: '600',
-    marginTop: 4,
-  },
 
-  tabLabelActive: {
-    fontSize: 10,
-    color: '#162D50',
-    fontWeight: '800',
-    marginTop: 4,
-  },
 
-  activeIndicator: {
-    position: 'absolute',
-    bottom: 0,
-    width: 25,
-    height: 3,
-    backgroundColor: '#10B981',
-    borderRadius: 3,
-  },
 });

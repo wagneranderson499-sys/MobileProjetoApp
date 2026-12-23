@@ -1,60 +1,56 @@
-import { useTema, estilosTema } from '../context/ThemeContext';
-import React, { useState, useCallback, useEffect, useRef } from 'react';
-
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  StyleSheet,
-  Text,
-  View,
-  ScrollView,
-  TouchableOpacity,
-  StatusBar,
-  ActivityIndicator,
+  ActivityIndicator, ScrollView, StatusBar, StyleSheet, Text, TouchableOpacity, View,
 } from 'react-native';
-
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { useTransactions } from '../context/TransactionContext';
-import { usePeriodo } from '../context/PeriodoContext';
-import SeletorMes from '../components/SeletorMes';
-import JanelaLancamento from '../components/JanelaLancamento';
-import JanelaSaldo from '../components/JanelaSaldo';
-import JanelaLimites from '../components/JanelaLimites';
+import Avatar from '../components/Avatar';
+import BarraInferior, { ALTURA_BARRA } from '../components/BarraInferior';
+import Cartao from '../components/Cartao';
 import CartaoLimites from '../components/CartaoLimites';
-import ItemLancamento, { pedirExclusao } from '../components/ItemLancamento';
+import GraficoCategorias from '../components/GraficoCategorias';
+import GraficoMeses from '../components/GraficoMeses';
 import Guia from '../components/Guia';
-import { formatarMoeda, resumoDoMes, saldoAteOMes } from '../Services/financas';
-import { marcarGuiaVisto, precisaDoGuia } from '../Services/sincronizacao';
+import ItemLancamento, { pedirExclusao } from '../components/ItemLancamento';
+import JanelaExportar from '../components/JanelaExportar';
+import JanelaLancamento from '../components/JanelaLancamento';
+import JanelaLimites from '../components/JanelaLimites';
+import JanelaSaldo from '../components/JanelaSaldo';
+import SeletorMes from '../components/SeletorMes';
+import { useCategorias } from '../context/CategoryContext';
+import { moverMes, nomeMes, usePeriodo } from '../context/PeriodoContext';
+import { estilosTema, useTema } from '../context/ThemeContext';
+import { useTransactions } from '../context/TransactionContext';
+import {
+  agruparCategorias, compararComAnterior, formatarMoeda, resumoDoMes, resumoDosMeses, saldoAteOMes,
+} from '../Services/financas';
+import { ID_DEMONSTRACAO, marcarGuiaVisto, precisaDoGuia } from '../Services/sincronizacao';
+
+const AVISOS = {
+  buscando: 'Buscando os lançamentos da sua conta...',
+  semConexao: 'Sem conexão. O que você mudar fica guardado no celular e é enviado depois.',
+  entrar: 'Sua sessão terminou. Toque aqui para entrar de novo e atualizar seus lançamentos.',
+};
+const nomeCurtoDoMes = (chave) => nomeMes(chave).split(' ')[0].toLowerCase();
 
 export default function DashboardScreen() {
   const { escuro } = useTema();
-  const styles = React.useMemo(() => estilosTema(baseStyles, escuro), [escuro]);
+  const estilos = useMemo(() => estilosTema(base, escuro), [escuro]);
   const insets = useSafeAreaInsets();
   const { periodo } = usePeriodo();
-  const [usuario, setUsuario] = useState(null);
-  const [verificandoSessao, setVerificandoSessao] = useState(true);
-
+  const { categorias } = useCategorias();
   const {
-    transacoes,
-    saldoInicial,
-    situacao,
-    loading: carregandoTransacoes,
-    userId,
-    carregarTransacoes,
-    limites,
-    removerTransacoes,
+    transacoes, saldoInicial, limites, situacao, loading, userId, carregarTransacoes, removerTransacoes,
   } = useTransactions();
-
-  const { itens: transacoesMes, receitas: totalReceitas, despesas: totalDespesas, resultado: saldoAtual } =
-    resumoDoMes(transacoes, periodo);
-  const saldoAcumulado = saldoAteOMes(transacoes, periodo, saldoInicial);
+  const [usuario, setUsuario] = useState(null);
+  const [foto, setFoto] = useState(null);
 
   // null fecha a janela. Veja JanelaLancamento para o formato.
   const [lancamento, setLancamento] = useState(null);
-  const [saldoAberto, setSaldoAberto] = useState(false);
-  const [limitesAbertos, setLimitesAbertos] = useState(false);
+  const [janela, setJanela] = useState(''); // 'saldo', 'limites' ou 'exportar'
 
   // Guia: 1 saldo inicial, 2 primeiro lançamento, 3 gráficos
   const [passoGuia, setPassoGuia] = useState(0);
@@ -62,27 +58,16 @@ export default function DashboardScreen() {
   const posicaoBotoes = useRef(0);
   const { guia } = useLocalSearchParams();
 
-  useEffect(() => {
-    if (!userId || passoGuia) return;
-    if (guia) setPassoGuia(1);
-    else precisaDoGuia(userId).then((precisa) => { if (precisa) setPassoGuia((passo) => passo || 1); });
-    // "situacao" muda quando os dados da conta terminam de chegar
-  }, [userId, guia, situacao]);
-  useEffect(() => {
-    if (passoGuia === 2) rolagem.current?.scrollTo({ y: Math.max(posicaoBotoes.current - 60, 0), animated: true });
-  }, [passoGuia]);
-
-  const terminarGuia = async () => {
-    await marcarGuiaVisto(userId);
-    setPassoGuia(0);
-    if (guia) router.setParams({ guia: undefined });
-  };
-  const lancamentoSalvo = () => setPassoGuia((passo) => (passo === 2 ? 3 : passo));
+  const mes = useMemo(() => resumoDoMes(transacoes, periodo), [transacoes, periodo]);
+  const meses = useMemo(() => resumoDosMeses(transacoes, periodo, 6), [transacoes, periodo]);
+  const grupos = useMemo(() => agruparCategorias(mes.itens, categorias), [mes, categorias]);
+  const saldo = saldoAteOMes(transacoes, periodo, saldoInicial);
+  const anterior = meses[meses.length - 2];
+  const nomeAnterior = nomeCurtoDoMes(moverMes(periodo, -1));
+  const demonstracao = userId === ID_DEMONSTRACAO;
 
   useFocusEffect(useCallback(() => {
     let ativo = true;
-    setVerificandoSessao(true);
-    setUsuario(null);
     (async () => {
       try {
         const salvo = await AsyncStorage.getItem('@usuario_logado');
@@ -92,865 +77,211 @@ export default function DashboardScreen() {
           return;
         }
         await carregarTransacoes();
-        if (ativo) setUsuario(conta);
+        const fotoSalva = await AsyncStorage.getItem(`@foto_perfil_user_${conta.id}`);
+        if (ativo) { setUsuario(conta); setFoto(fotoSalva); }
       } catch (error) {
         console.error('Erro ao verificar sessão:', error);
         if (ativo) router.replace('/LoginScreen');
-      } finally {
-        if (ativo) setVerificandoSessao(false);
       }
     })();
     return () => { ativo = false; };
   }, []));
 
-  const nomeUsuario = usuario?.nome || 'Usuário';
+  useEffect(() => {
+    if (!userId || passoGuia) return;
+    if (guia) setPassoGuia(1);
+    else precisaDoGuia(userId).then((precisa) => { if (precisa) setPassoGuia((passo) => passo || 1); });
+    // "situacao" muda quando os dados da conta terminam de chegar
+  }, [userId, guia, situacao]);
+  useEffect(() => {
+    if (passoGuia === 2) rolagem.current?.scrollTo({ y: Math.max(posicaoBotoes.current - 80, 0), animated: true });
+  }, [passoGuia]);
 
-  // A lista já vem do mais recente para o mais antigo
-  const transacoesRecentes = transacoesMes.slice(0, 5);
-
-  const avisoSituacao = {
-    buscando: 'Buscando os lançamentos da sua conta...',
-    semConexao: 'Sem conexão. O que você mudar fica guardado no celular e é enviado depois.',
-    entrar: 'Sua sessão terminou. Toque aqui para entrar de novo e atualizar seus lançamentos.',
-  }[situacao];
-
-  const entrarDeNovo = async () => {
+  const terminarGuia = async () => {
+    await marcarGuiaVisto(userId);
+    setPassoGuia(0);
+    if (guia) router.setParams({ guia: undefined });
+  };
+  const sairPara = async (rota) => {
     await AsyncStorage.removeItem('@usuario_logado');
-    router.replace('/LoginScreen');
+    router.replace(rota);
   };
 
-  if (verificandoSessao || carregandoTransacoes || !usuario || !userId) {
+  if (loading || !usuario || !userId) {
     return (
-      <SafeAreaView style={[styles.safeArea, { justifyContent: 'center', alignItems: 'center' }]}>
-        <ActivityIndicator size="large" color="#162D50" />
-        <Text>Carregando sua conta...</Text>
+      <SafeAreaView style={[estilos.tela, { justifyContent: 'center', alignItems: 'center', gap: 12 }]}>
+        <ActivityIndicator size="large" color="#10B981" />
+        <Text style={estilos.suave}>Carregando sua conta...</Text>
       </SafeAreaView>
     );
   }
 
   return (
-    <SafeAreaView
-      style={styles.safeArea}
-      edges={['top', 'left', 'right']}
-    >
-      <StatusBar
-        barStyle={escuro ? 'light-content' : 'dark-content'}
-        backgroundColor="#FFFFFF"
-      />
+    <SafeAreaView style={estilos.tela} edges={['top', 'left', 'right']}>
+      <StatusBar barStyle={escuro ? 'light-content' : 'dark-content'} backgroundColor={escuro ? '#101827' : '#F8FAFC'} />
 
-      <View style={styles.container}>
-
-        {/* HEADER */}
-        <View style={styles.header}>
-          <View>
-            <Text style={styles.welcomeText}>
-              Olá,
-            </Text>
-
-            <Text style={styles.userName}>
-              {nomeUsuario}
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.headerIcon}
-            onPress={() =>
-              router.push(
-                '/ConfiguracaoScreen'
-              )
-            }
-          >
-            <Ionicons
-              name="settings-outline"
-              size={22}
-              color={escuro ? '#DCE7F5' : '#162D50'}
-            />
-          </TouchableOpacity>
+      <View style={estilos.cabecalho}>
+        <TouchableOpacity onPress={() => router.replace('/ConfiguracaoScreen')} accessibilityLabel="Abrir configurações">
+          <Avatar nome={usuario.nome} foto={foto} />
+        </TouchableOpacity>
+        <View style={{ flex: 1 }}>
+          <Text style={estilos.suave}>Olá,</Text>
+          <Text style={estilos.nome} numberOfLines={1}>{usuario.nome || 'Usuário'}</Text>
         </View>
+        <TouchableOpacity style={estilos.botaoTopo} onPress={() => setJanela('exportar')} accessibilityLabel="Exportar o mês">
+          <Ionicons name="download-outline" size={22} color={escuro ? '#DCE7F5' : '#162D50'} />
+        </TouchableOpacity>
+      </View>
 
-        {/* CONTEÚDO */}
-        <ScrollView
-          ref={rolagem}
-          showsVerticalScrollIndicator={false}
-          contentContainerStyle={
-            styles.scrollContent
-          }
-        >
-          <SeletorMes />
+      <ScrollView ref={rolagem} showsVerticalScrollIndicator={false}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: ALTURA_BARRA + insets.bottom + (passoGuia > 1 ? 250 : 20) }}>
+        <SeletorMes />
 
-          {avisoSituacao && (
-            <TouchableOpacity
-              style={styles.avisoSituacao}
-              disabled={situacao !== 'entrar'}
-              onPress={entrarDeNovo}
-            >
-              <Text style={styles.avisoSituacaoTexto}>{avisoSituacao}</Text>
-            </TouchableOpacity>
-          )}
-
-          {/* VISÃO GERAL */}
-          <Text style={styles.sectionTitle}>
-            Visão geral
-          </Text>
-
-          <View style={styles.saldoLinha}>
-            <View style={{ flex: 1 }}>
-              <Text style={styles.saldoRotulo}>Saldo no fim do mês</Text>
-              <Text style={styles.saldoValor}>{formatarMoeda(saldoAcumulado)}</Text>
-              {saldoInicial !== 0 && (
-                <Text style={styles.saldoRotulo}>Inclui {formatarMoeda(saldoInicial)} de saldo inicial</Text>
-              )}
-            </View>
-            <TouchableOpacity style={styles.saldoBotao} onPress={() => setSaldoAberto(true)}>
-              <Text style={styles.saldoBotaoTexto}>Ajustar</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* CARD DO SALDO */}
-          <View style={styles.balanceCard}>
-            <View style={styles.balanceHeader}>
-              <View>
-                <Text
-                  style={styles.balanceLabel}
-                >
-                  RESULTADO DO MÊS
-                </Text>
-
-                <Text
-                  style={styles.balanceTitle}
-                >
-                  Receitas menos despesas
-                </Text>
-              </View>
-
-              <View style={styles.balanceIcon}>
-                <Ionicons
-                  name="wallet-outline"
-                  size={21}
-                  color="#FFFFFF"
-                />
-              </View>
-            </View>
-
-            <Text
-              style={styles.mainCardBalance}
-            >
-              {formatarMoeda(saldoAtual)}
-            </Text>
-
-            <View style={styles.divider} />
-
-            <View
-              style={styles.balanceSummary}
-            >
-              <View
-                style={styles.summaryItem}
-              >
-                <Text
-                  style={styles.summaryLabel}
-                >
-                  RECEITAS
-                </Text>
-
-                <Text
-                  style={
-                    styles.summaryValueGreen
-                  }
-                >
-                  {formatarMoeda(
-                    totalReceitas
-                  )}
-                </Text>
-              </View>
-
-              <View
-                style={styles.summaryItem}
-              >
-                <Text
-                  style={styles.summaryLabel}
-                >
-                  DESPESAS
-                </Text>
-
-                <Text
-                  style={
-                    styles.summaryValueRed
-                  }
-                >
-                  {formatarMoeda(
-                    totalDespesas
-                  )}
-                </Text>
-              </View>
-            </View>
-          </View>
-
-          {/* ADICIONAR LANÇAMENTO */}
-          <Text style={styles.sectionTitle}>
-            Adicionar lançamento
-          </Text>
-
-          <View
-            style={[styles.actionsRow, passoGuia === 2 && styles.destaque]}
-            onLayout={(evento) => { posicaoBotoes.current = evento.nativeEvent.layout.y; }}
-          >
-            {/* RECEITA */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              activeOpacity={0.85}
-              onPress={() =>
-                setLancamento({ tipo: 'receita' })
-              }
-            >
-              <View
-                style={
-                  styles.actionIconGreen
-                }
-              >
-                <Ionicons
-                  name="arrow-up-outline"
-                  size={21}
-                  color="#FFFFFF"
-                />
-              </View>
-
-              <View
-                style={
-                  styles.actionTextContainer
-                }
-              >
-                <Text
-                  style={styles.actionText}
-                >
-                  Nova Receita
-                </Text>
-
-                <Text
-                  style={styles.actionSubtext}
-                >
-                  Adicionar entrada
-                </Text>
-              </View>
-
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color="#CBD5E1"
-              />
-            </TouchableOpacity>
-
-            {/* DESPESA */}
-            <TouchableOpacity
-              style={styles.actionCard}
-              activeOpacity={0.85}
-              onPress={() =>
-                setLancamento({ tipo: 'despesa' })
-              }
-            >
-              <View
-                style={
-                  styles.actionIconRed
-                }
-              >
-                <Ionicons
-                  name="arrow-down-outline"
-                  size={21}
-                  color="#FFFFFF"
-                />
-              </View>
-
-              <View
-                style={
-                  styles.actionTextContainer
-                }
-              >
-                <Text
-                  style={styles.actionText}
-                >
-                  Nova Despesa
-                </Text>
-
-                <Text
-                  style={styles.actionSubtext}
-                >
-                  Adicionar saída
-                </Text>
-              </View>
-
-              <Ionicons
-                name="chevron-forward"
-                size={18}
-                color="#CBD5E1"
-              />
-            </TouchableOpacity>
-          </View>
-
-          {/* ÚLTIMAS TRANSAÇÕES */}
-          <View
-            style={styles.transactionsCard}
-          >
-            <View
-              style={styles.transactionsHeader}
-            >
-              <Text
-                style={
-                  styles.transactionCardTitle
-                }
-              >
-                Últimas transações
-              </Text>
-
-              <TouchableOpacity
-                onPress={() =>
-                  router.push(
-                    '/LancamentosScreen'
-                  )
-                }
-              >
-                <Text
-                  style={styles.seeMore}
-                >
-                  Ver todos
-                </Text>
-              </TouchableOpacity>
-            </View>
-
-            {transacoesRecentes.length ===
-            0 ? (
-              <View
-                style={styles.emptyContainer}
-              >
-                <View
-                  style={styles.emptyIcon}
-                >
-                  <Ionicons
-                    name="receipt-outline"
-                    size={26}
-                    color="#CBD5E1"
-                  />
-                </View>
-
-                <Text
-                  style={styles.emptyTitle}
-                >
-                  Nenhuma transação
-                </Text>
-
-                <Text
-                  style={styles.emptyText}
-                >
-                  Suas receitas e despesas
-                  aparecerão aqui.
-                </Text>
-              </View>
-            ) : (
-              transacoesRecentes.map((item, index) => (
-                <ItemLancamento
-                  key={item.id}
-                  item={item}
-                  comBorda={index < transacoesRecentes.length - 1}
-                  aoEditar={() => setLancamento({ item })}
-                  aoExcluir={() => pedirExclusao(item, transacoes, removerTransacoes)}
-                />
-              ))
-            )}
-          </View>
-
-          <CartaoLimites itens={transacoesMes} limites={limites} aoDefinir={() => setLimitesAbertos(true)} />
-        </ScrollView>
-
-        {/* =====================================================
-            BARRA INFERIOR
-            IDÊNTICA À TELA DE GRÁFICOS
-        ===================================================== */}
-        <View style={[styles.tabBar, { height: 72 + insets.bottom, paddingBottom: 5 + insets.bottom }]}>
-
-          {/* INÍCIO - ATIVO */}
-          <TouchableOpacity
-            style={styles.tabItem}
-            activeOpacity={0.7}
-            onPress={() =>
-              router.replace(
-                '/DashboardScreen'
-              )
-            }
-          >
-            <View
-              style={
-                styles.activeIconContainer
-              }
-            >
-              <Ionicons
-                name="home"
-                size={21}
-                color={escuro ? "#DCE7F5" : "#162D50"}
-              />
-            </View>
-
-            <Text
-              style={styles.tabLabelActive}
-            >
-              Início
-            </Text>
-
-            <View
-              style={styles.activeIndicator}
-            />
+        {AVISOS[situacao] && (
+          <TouchableOpacity style={estilos.aviso} disabled={situacao !== 'entrar'} onPress={() => sairPara('/LoginScreen')}>
+            <Text style={estilos.avisoTexto}>{AVISOS[situacao]}</Text>
           </TouchableOpacity>
-
-          {/* GRÁFICOS */}
-          <TouchableOpacity
-            style={[styles.tabItem, passoGuia === 3 && styles.abaDestaque]}
-            activeOpacity={0.7}
-            onPress={() =>
-              router.replace(
-                '/GraficoScreen'
-              )
-            }
-          >
-            <Ionicons
-              name="stats-chart"
-              size={22}
-              color="#94A3B8"
-            />
-
-            <Text
-              style={
-                styles.tabLabelInactive
-              }
-            >
-              Gráficos
-            </Text>
-          </TouchableOpacity>
-
-          {/* CONFIGURAÇÃO */}
-          <TouchableOpacity
-            style={styles.tabItem}
-            activeOpacity={0.7}
-            onPress={() =>
-              router.replace(
-                '/ConfiguracaoScreen'
-              )
-            }
-          >
-            <Ionicons
-              name="settings-outline"
-              size={22}
-              color="#94A3B8"
-            />
-
-            <Text
-              style={
-                styles.tabLabelInactive
-              }
-            >
-              Configuração
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {passoGuia > 1 && !lancamento && (
-          <Guia
-            passo={passoGuia}
-            distancia={84 + insets.bottom}
-            aoPular={terminarGuia}
-            aoAvancar={async () => {
-              if (passoGuia === 2) return setPassoGuia(3);
-              await terminarGuia();
-              router.replace('/GraficoScreen');
-            }}
-          />
+        )}
+        {demonstracao && (
+          <View style={estilos.aviso}>
+            <Text style={estilos.avisoTexto}>Esta é uma demonstração com dados fictícios. Fique à vontade para testar.</Text>
+            <TouchableOpacity onPress={() => sairPara('/CadastroScreen')} style={{ paddingTop: 10 }}>
+              <Text style={estilos.avisoLink}>Criar minha conta</Text>
+            </TouchableOpacity>
+          </View>
         )}
 
-        <JanelaLancamento inicio={lancamento} aoFechar={() => setLancamento(null)} aoSalvar={lancamentoSalvo} />
-        <JanelaSaldo
-          visivel={saldoAberto || passoGuia === 1}
-          guia={passoGuia === 1}
-          aoFechar={() => (passoGuia === 1 ? terminarGuia() : setSaldoAberto(false))}
-          aoSalvar={() => (passoGuia === 1 ? setPassoGuia(2) : setSaldoAberto(false))}
-          aoVirarReceita={(valor) => {
-            setSaldoAberto(false);
-            // No iPhone uma janela só abre depois que a outra termina de fechar
-            setTimeout(() => setLancamento({ tipo: 'receita', valor, descontarDoSaldo: valor }), 400);
+        {/* SALDO */}
+        <View style={estilos.saldo}>
+          <View style={estilos.linha}>
+            <Text style={estilos.saldoRotulo}>Saldo no fim de {nomeCurtoDoMes(periodo)}</Text>
+            <TouchableOpacity style={estilos.ajustar} onPress={() => setJanela('saldo')}>
+              <Text style={estilos.ajustarTexto}>Ajustar</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={estilos.saldoValor} numberOfLines={1} adjustsFontSizeToFit>{formatarMoeda(saldo)}</Text>
+          {saldoInicial !== 0 && <Text style={estilos.saldoNota}>Inclui {formatarMoeda(saldoInicial)} de saldo inicial</Text>}
+          <View style={estilos.resultado}>
+            <Ionicons name={mes.resultado < 0 ? 'trending-down' : 'trending-up'} size={20} color={mes.resultado < 0 ? '#FCA5A5' : '#34D399'} />
+            <Text style={estilos.resultadoTexto}>
+              {Math.abs(mes.resultado) < 0.005 ? 'Receitas e despesas iguais neste mês'
+                : mes.resultado < 0 ? `Você gastou ${formatarMoeda(-mes.resultado)} a mais do que recebeu`
+                  : `Sobrou ${formatarMoeda(mes.resultado)} neste mês`}
+            </Text>
+          </View>
+        </View>
+
+        <View style={estilos.dupla}>
+          {[
+            ['Receitas', mes.receitas, anterior.receitas, '#10B981', 'arrow-up'],
+            ['Despesas', mes.despesas, anterior.despesas, '#EF4444', 'arrow-down'],
+          ].map(([nome, valor, antes, cor, icone]) => (
+            <View key={nome} style={estilos.indicador}>
+              <View style={[estilos.linha, { justifyContent: 'flex-start', gap: 7 }]}>
+                <Ionicons name={icone} size={15} color={cor} />
+                <Text style={estilos.suave}>{nome}</Text>
+              </View>
+              <Text style={[estilos.indicadorValor, { color: cor }]} numberOfLines={1} adjustsFontSizeToFit>{formatarMoeda(valor)}</Text>
+              <Text style={estilos.nota}>
+                {nome === 'Receitas' && !valor && saldoInicial > 0
+                  ? 'O saldo inicial não conta como receita'
+                  : compararComAnterior(valor, antes, nomeAnterior)}
+              </Text>
+            </View>
+          ))}
+        </View>
+
+        {/* NOVO LANÇAMENTO */}
+        <View style={[estilos.dupla, passoGuia === 2 && estilos.destaque]}
+          onLayout={(evento) => { posicaoBotoes.current = evento.nativeEvent.layout.y; }}>
+          {[['Nova receita', 'receita', '#10B981'], ['Nova despesa', 'despesa', '#EF4444']].map(([nome, tipo, cor]) => (
+            <TouchableOpacity key={tipo} style={[estilos.novo, { backgroundColor: cor }]} activeOpacity={0.85}
+              onPress={() => setLancamento({ tipo })} accessibilityRole="button">
+              <Ionicons name="add" size={21} color="#FFFFFF" />
+              <Text style={estilos.novoTexto}>{nome}</Text>
+            </TouchableOpacity>
+          ))}
+        </View>
+
+        <Cartao titulo="Receitas e despesas"><GraficoMeses meses={meses} /></Cartao>
+        <Cartao titulo="Despesas por categoria"><GraficoCategorias grupos={grupos} /></Cartao>
+
+        <Cartao titulo="Últimos lançamentos" acao={mes.itens.length ? 'Ver todos' : ''} aoTocar={() => router.push('/LancamentosScreen')}>
+          {!mes.itens.length && (
+            <Text style={[estilos.suave, { textAlign: 'center', paddingVertical: 18 }]}>
+              Nenhum lançamento neste mês. Use os botões verde e vermelho para começar.
+            </Text>
+          )}
+          {mes.itens.slice(0, 5).map((item, i, lista) => (
+            <ItemLancamento key={item.id} item={item} comBorda={i < lista.length - 1}
+              aoEditar={() => setLancamento({ item })}
+              aoExcluir={() => pedirExclusao(item, transacoes, removerTransacoes)} />
+          ))}
+        </Cartao>
+
+        <CartaoLimites itens={mes.itens} limites={limites} aoDefinir={() => setJanela('limites')} />
+      </ScrollView>
+
+      <BarraInferior ativa="Início" destaque={passoGuia === 3 ? 'Gráficos' : ''} />
+
+      {passoGuia > 1 && !lancamento && (
+        <Guia
+          passo={passoGuia}
+          distancia={ALTURA_BARRA + 12 + insets.bottom}
+          aoPular={terminarGuia}
+          aoAvancar={async () => {
+            if (passoGuia === 2) return setPassoGuia(3);
+            await terminarGuia();
+            router.replace('/GraficoScreen');
           }}
         />
-        <JanelaLimites visivel={limitesAbertos} aoFechar={() => setLimitesAbertos(false)} />
-      </View>
+      )}
+
+      <JanelaLancamento inicio={lancamento} aoFechar={() => setLancamento(null)}
+        aoSalvar={() => setPassoGuia((passo) => (passo === 2 ? 3 : passo))} />
+      <JanelaSaldo
+        visivel={janela === 'saldo' || passoGuia === 1}
+        guia={passoGuia === 1}
+        aoFechar={() => (passoGuia === 1 ? terminarGuia() : setJanela(''))}
+        aoSalvar={() => (passoGuia === 1 ? setPassoGuia(2) : setJanela(''))}
+        aoVirarReceita={(valor) => {
+          setJanela('');
+          // No iPhone uma janela só abre depois que a outra termina de fechar
+          setTimeout(() => setLancamento({ tipo: 'receita', valor, descontarDoSaldo: valor }), 400);
+        }}
+      />
+      <JanelaLimites visivel={janela === 'limites'} aoFechar={() => setJanela('')} />
+      <JanelaExportar visivel={janela === 'exportar'} aoFechar={() => setJanela('')} />
     </SafeAreaView>
   );
 }
 
-const baseStyles = StyleSheet.create({
-  avisoSituacao: {
-    backgroundColor: '#E2E8F0',
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-  avisoSituacaoTexto: {
-    color: '#162D50',
-    fontSize: 13,
-    lineHeight: 18,
-  },
+const base = StyleSheet.create({
+  tela: { flex: 1, backgroundColor: '#F8FAFC' },
+  cabecalho: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 10, paddingBottom: 12 },
+  nome: { fontSize: 20, fontWeight: '800', color: '#162D50' },
+  suave: { fontSize: 13, color: '#64748B' },
+  botaoTopo: { width: 44, height: 44, borderRadius: 14, backgroundColor: '#E8EEF5', alignItems: 'center', justifyContent: 'center' },
+  aviso: { backgroundColor: '#E8EEF5', borderRadius: 14, paddingHorizontal: 16, paddingVertical: 12, marginBottom: 14 },
+  avisoTexto: { fontSize: 13, lineHeight: 19, color: '#162D50' },
+  avisoLink: { fontSize: 14, fontWeight: '800', color: '#10B981' },
+  linha: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
 
-  /* ============================================================
-     TELA
-  ============================================================ */
+  // Os textos daqui usam cores fora da tabela do tema: o cartão é escuro nos dois temas
+  saldo: { backgroundColor: '#162D50', borderRadius: 22, padding: 20, marginBottom: 12 },
+  saldoRotulo: { fontSize: 14, color: '#C9D4E2' },
+  saldoValor: { fontSize: 34, fontWeight: '800', color: '#FFFFFF', marginTop: 4 },
+  saldoNota: { fontSize: 12, color: '#C9D4E2', marginTop: 2 },
+  ajustar: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 14, borderRadius: 11, backgroundColor: '#FFFFFF1F' },
+  ajustarTexto: { fontSize: 13, fontWeight: '700', color: '#FFFFFF' },
+  resultado: { flexDirection: 'row', alignItems: 'center', gap: 9, marginTop: 16, paddingTop: 14, borderTopWidth: 1, borderTopColor: '#FFFFFF26' },
+  resultadoTexto: { flex: 1, fontSize: 14, fontWeight: '600', color: '#FFFFFF' },
 
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-
-  container: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-  },
-
-  /* ============================================================
-     HEADER
-  ============================================================ */
-
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    paddingBottom: 18,
-    backgroundColor: '#FFFFFF',
-  },
-
-  welcomeText: {
-    fontSize: 13,
-    color: '#64748B',
-    fontWeight: '500',
-  },
-
-  userName: {
-    fontSize: 23,
-    fontWeight: '800',
-    color: '#162D50',
-    marginTop: 2,
-  },
-
-  headerIcon: {
-    width: 43,
-    height: 43,
-    borderRadius: 14,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  /* ============================================================
-     SCROLL
-  ============================================================ */
-
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingBottom: 105,
-  },
-
-  /* ============================================================
-     TÍTULOS
-  ============================================================ */
-
-  sectionTitle: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#162D50',
-    marginBottom: 12,
-  },
-
-  /* ============================================================
-     CARD DO SALDO
-  ============================================================ */
-
-  balanceCard: {
-    backgroundColor: '#162D50',
-    borderRadius: 22,
-    padding: 20,
-    marginBottom: 25,
-    shadowColor: '#162D50',
-    shadowOffset: {
-      width: 0,
-      height: 5,
-    },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 4,
-  },
-
-  balanceHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-
-  balanceLabel: {
-    fontSize: 10,
-    color: '#C9D4E2',
-    fontWeight: '700',
-    letterSpacing: 0.7,
-  },
-
-  balanceTitle: {
-    fontSize: 14,
-    color: '#FFFFFF',
-    fontWeight: '600',
-    marginTop: 4,
-  },
-
-  balanceIcon: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  mainCardBalance: {
-    fontSize: 30,
-    fontWeight: '800',
-    color: '#FFFFFF',
-    marginTop: 20,
-  },
-
-  divider: {
-    height: 1,
-    backgroundColor: '#334A6B',
-    marginVertical: 17,
-  },
-
-  balanceSummary: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-
-  summaryItem: {
-    flex: 1,
-  },
-
-  summaryLabel: {
-    fontSize: 9,
-    color: '#C9D4E2',
-    fontWeight: '700',
-    letterSpacing: 0.6,
-  },
-
-  summaryValueGreen: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#10B981',
-    marginTop: 4,
-  },
-
-  summaryValueRed: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#EF4444',
-    marginTop: 4,
-  },
-
-  /* ============================================================
-     AÇÕES
-  ============================================================ */
-
-  actionsRow: {
-    gap: 10,
-    marginBottom: 25,
-  },
-
-  actionCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 16,
-    minHeight: 70,
-    paddingHorizontal: 13,
-    flexDirection: 'row',
-    alignItems: 'center',
-    shadowColor: '#162D50',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.04,
-    shadowRadius: 5,
-    elevation: 2,
-  },
-
-  actionIconGreen: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: '#10B981',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  actionIconRed: {
-    width: 42,
-    height: 42,
-    borderRadius: 13,
-    backgroundColor: '#EF4444',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  actionTextContainer: {
-    flex: 1,
-    marginLeft: 12,
-  },
-
-  actionText: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  actionSubtext: {
-    fontSize: 10,
-    color: '#94A3B8',
-    marginTop: 3,
-  },
-
-  /* ============================================================
-     TRANSAÇÕES
-  ============================================================ */
-
-  transactionsCard: {
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 18,
-    padding: 16,
-    marginBottom: 20,
-  },
-
-  transactionsHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 8,
-  },
-
-  transactionCardTitle: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  seeMore: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#10B981',
-  },
-
-  emptyContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 30,
-  },
-
-  emptyIcon: {
-    width: 52,
-    height: 52,
-    borderRadius: 17,
-    backgroundColor: '#F1F5F9',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 10,
-  },
-
-  emptyTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: '#162D50',
-  },
-
-  emptyText: {
-    fontSize: 11,
-    color: '#94A3B8',
-    textAlign: 'center',
-    marginTop: 5,
-  },
-
-  /* ============================================================
-     BARRA INFERIOR
-     EXATAMENTE NO PADRÃO DO GRÁFICOS
-  ============================================================ */
-
-  tabBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    height: 72,
-    backgroundColor: '#FFFFFF',
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    alignItems: 'center',
-    borderTopWidth: 1,
-    borderTopColor: '#E2E8F0',
-    paddingBottom: 5,
-    paddingTop: 5,
-    shadowColor: '#162D50',
-    shadowOffset: {
-      width: 0,
-      height: -3,
-    },
-    shadowOpacity: 0.05,
-    shadowRadius: 8,
-    elevation: 8,
-  },
-
-  tabItem: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    flex: 1,
-    height: '100%',
-  },
-
-  activeIconContainer: {
-    width: 38,
-    height: 30,
-    borderRadius: 10,
-    backgroundColor: '#E8EEF5',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-
-  tabLabelInactive: {
-    fontSize: 10,
-    color: '#94A3B8',
-    fontWeight: '600',
-    marginTop: 4,
-  },
-
-  tabLabelActive: {
-    fontSize: 10,
-    color: '#162D50',
-    fontWeight: '800',
-    marginTop: 4,
-  },
-
-  activeIndicator: {
-    position: 'absolute',
-    bottom: 0,
-    width: 25,
-    height: 3,
-    backgroundColor: '#10B981',
-    borderRadius: 3,
-  },
-
-  saldoLinha: { flexDirection: 'row', alignItems: 'center', marginBottom: 14 },
-  saldoRotulo: { fontSize: 13, color: '#64748B' },
-  saldoValor: { fontSize: 22, fontWeight: '800', color: '#162D50', marginVertical: 2 },
-  saldoBotao: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 16, borderRadius: 12, backgroundColor: '#E8EEF5' },
-  saldoBotaoTexto: { fontSize: 13, fontWeight: '700', color: '#162D50' },
-  abaDestaque: { borderWidth: 3, borderColor: '#10B981', borderRadius: 16 },
-  destaque: { borderWidth: 3, borderColor: '#10B981', borderRadius: 22, padding: 8, marginHorizontal: -8 },
+  dupla: { flexDirection: 'row', gap: 12, marginBottom: 12 },
+  indicador: { flex: 1, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E2E8F0', borderRadius: 18, padding: 15 },
+  indicadorValor: { fontSize: 19, fontWeight: '800', marginTop: 6 },
+  nota: { fontSize: 12, lineHeight: 17, color: '#64748B', marginTop: 5 },
+  novo: { flex: 1, minHeight: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6, borderRadius: 15 },
+  novoTexto: { fontSize: 15, fontWeight: '800', color: '#FFFFFF' },
+  destaque: { borderWidth: 3, borderColor: '#10B981', borderRadius: 22, padding: 7, marginHorizontal: -8 },
 });
