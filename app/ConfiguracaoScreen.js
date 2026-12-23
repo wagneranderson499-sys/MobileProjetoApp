@@ -268,6 +268,16 @@ export default function ConfiguracaoScreen() {
         }
       );
 
+      // A troca de senha encerra as sessões antigas; guarda o token novo.
+      if (response.data?.token) {
+        const usuarioAtualizado = { ...usuario, token: response.data.token };
+        await AsyncStorage.setItem(
+          '@usuario_logado',
+          JSON.stringify(usuarioAtualizado)
+        );
+        setUsuario(usuarioAtualizado);
+      }
+
       setSenhaAtual('');
       setNovaSenha('');
       setConfirmarSenha('');

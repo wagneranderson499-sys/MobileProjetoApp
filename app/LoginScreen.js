@@ -133,7 +133,8 @@ try {
           router.replace({
             pathname: '/DashboardScreen',
             params: {
-              usuario: JSON.stringify(usuarioLogado),
+              // O token fica só no armazenamento do app, fora dos parâmetros da rota.
+              usuario: JSON.stringify({ ...usuarioLogado, token: undefined }),
             },
           }),
       },
